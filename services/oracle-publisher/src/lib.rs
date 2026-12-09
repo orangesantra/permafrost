@@ -11,6 +11,7 @@ pub mod chain;
 pub mod coingecko;
 pub mod config;
 pub mod program;
+pub mod publish;
 pub mod rpc;
 pub mod sanity;
 pub mod signer;
