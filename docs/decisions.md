@@ -344,3 +344,42 @@ withdrawals off these feeds:
 
 Option 3 is the cheapest and is the current intent: the cap should price
 against SOL/USD, which is a `simple_price` feed.
+
+## D16 — The program keypair was lost once already, and the preflight caught it
+
+Moving the repo to `~/permafrost` excluded `target/`, so
+`target/deploy/permafrost-keypair.json` did not come across. The next
+`anchor build` regenerated it as `DTaMxdcPpTsft9fNoyEjcHEGwAmiHM5F3biX6DY7SDS5`
+— a different program entirely.
+
+Nothing broke, because the preflight check from D12 ran before the deploy and
+refused to proceed on the mismatch. The real key was restored from
+`keys/program-permafrost.json`, the backup D12 exists to maintain.
+
+Without that check the upgrade would have deployed a *second* program at the
+generated address, left `D1vxy…` running the old code, and reported success.
+The five live feeds would have kept working against a program nobody was
+upgrading any more, and the symptom would have been "the vault instructions are
+missing" with no obvious cause.
+
+So: the D12 preflight is not paperwork. Run it before every deploy.
+
+## D17 — Upgrading past the original allocation needs `solana program extend`
+
+The vault took the binary from 139,408 to 203,456 bytes, and a program's data
+account is sized at first deploy. `anchor deploy` does not grow it, so the
+upgrade would have failed on account size.
+
+```sh
+solana program extend <program_id> <additional_bytes> -u devnet -k <authority>
+```
+
+Extended by 100,000 bytes (to 239,408) for about 0.26 SOL, leaving ~36 KB of
+headroom so the next upgrade does not need this step. Rent is roughly 6,960
+lamports per byte, so sizing generously is cheap and sizing exactly is a
+guaranteed future interruption.
+
+Verified after the upgrade: the deployed bytes are identical to the local
+artifact over the program's length with zero padding beyond it, all five feeds
+survived at seq 6, the on-chain IDL now carries all seven instructions and both
+account types, and a publish pass still lands.

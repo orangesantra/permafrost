@@ -70,7 +70,18 @@ test "$(solana-keygen pubkey target/deploy/permafrost-keypair.json)" \
 ```
 
 A mismatch is **not** a build error — it compiles, deploys, then fails every
-instruction at runtime with `DeclaredProgramIdMismatch`. The upgrade keypair is
+instruction at runtime with `DeclaredProgramIdMismatch`. Worse, `anchor deploy`
+will happily publish a *second* program at the generated address and report
+success, leaving the real one running old code. This has already happened once
+(`docs/decisions.md` D16); the check caught it.
+
+If the binary has grown past the on-chain allocation, `anchor deploy` fails on
+account size. Extend first:
+
+```sh
+solana program extend D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD <bytes> \
+  -u devnet -k keys/relayer.json
+``` The upgrade keypair is
 backed up at `keys/program-permafrost.json` because `cargo clean` deletes
 `target/deploy/`; see `docs/decisions.md` D12.
 
