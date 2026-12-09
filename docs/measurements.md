@@ -106,13 +106,47 @@ anchor build && cargo test -p permafrost --test test_feed -- --nocapture
 | F4 | A spent key cannot authorise the next position (`InvalidSignature`) |
 | F8 | Transaction fits the 1,232-byte packet; CU recorded |
 
-`pq-core` — **21 passing**: 15 unit, 5 signing integration, 1 doctest.
+`pq-core` — **24 passing**: 15 unit, 8 integration, 1 doctest.
 
 | Test group | Proves |
 |---|---|
 | `u2_*` (9) | Decimal price parsing, incl. real 45-digit CoinGecko strings |
 | `k1`-`k6` | Key material is deterministic, and domain-separated by feed and position |
 | `s1`-`s5` | Derived material signs and verifies; signing is byte-identical on retry; positions are isolated |
+| `i1`-`i3` | Frozen cross-language vectors: `publisher_id`, its sensitivity to every key byte, and the full canonical `PriceUpdate` encoding |
+
+## Gate G2 — ML-DSA-65 interop (`./gates/g2-mldsa/run.sh`)
+
+RustCrypto `ml-dsa` 0.1.2 against `@noble/post-quantum` 0.8.0, signing a real
+181-byte `PriceUpdate::canonical_bytes()`. **13 checks, all passing.**
+
+| Quantity | Value |
+|---|---|
+| Verifying key | 1,952 bytes |
+| Signature | 3,309 bytes |
+| Seed | 32 bytes |
+| Expanded secret key | 4,032 bytes |
+| Cross-verification | both directions |
+| Deterministic signatures | byte-identical across languages |
+
+noble signs **hedged by default**; `{ extraEntropy: false }` is required to
+reproduce Rust's bytes. Both modes verify in both languages — see
+`docs/decisions.md` D13.
+
+## Gate G3 — Winternitz signing in WASM (`./gates/g3-wasm/run.sh`)
+
+The signer compiled to `wasm32-unknown-unknown`, signing a `VaultAction` in
+node. **16 checks, all passing.** WASM and native agree byte for byte on the
+verifying key, next key, digest, signature, message and salt trial index.
+
+| Quantity | Value |
+|---|---|
+| `g3_bg.wasm` | 39 KB (release, `wasm-opt`) |
+| Signing time | ~9–11 ms |
+| Salt trials for this vector | 57 of 4,096 allowed |
+| Verifying key / signature / message | 41 B / 849 B / 186 B |
+
+See `docs/decisions.md` D14, including the getrandom-on-wasm32 trap.
 
 ### A note on negative tests
 

@@ -204,3 +204,86 @@ Two operational consequences:
    vault PDA. A copy now lives at `keys/program-permafrost.json`, which `cargo
    clean` does not touch. `keys/` is also gitignored, so **that file must be
    backed up off this machine.**
+
+## D13 — G2 passed: Rust and noble agree on ML-DSA-65, but not on signing mode
+
+Gate G2 compared RustCrypto `ml-dsa` 0.1.2 against `@noble/post-quantum` 0.8.0
+over a real 181-byte `PriceUpdate::canonical_bytes()`. Thirteen checks, both
+directions, all passing — reproducible with `./gates/g2-mldsa/run.sh`:
+
+- The same 32-byte seed produces the same 1952-byte verifying key.
+- Each library verifies the other's signatures.
+- In deterministic mode the 3309-byte signatures are **byte-identical**.
+- `keccak256(pubkey)` agrees, so `publisher_id` matches on both sides.
+- Flipped bits in message or signature are rejected by both.
+
+So the browser can verify the publisher's attestation. The ML-DSA path carries
+no redesign risk.
+
+**The one difference that would have cost a day later:** noble signs *hedged* by
+default — `ml-dsa.js` draws 32 fresh random bytes per signature — while
+RustCrypto's `sign_deterministic` uses zero randomness. Both are FIPS 204
+compliant and each verifies the other, so verify-only testing passes happily;
+only a byte-equality test surfaces it. JS must pass `{ extraEntropy: false }` to
+reproduce Rust's bytes.
+
+This does not constrain the design, because ML-DSA signatures never need to be
+reproducible: that requirement belongs to the Winternitz path, where re-signing
+at a spent position is fatal (D9, `docs/threat-model.md`). Hedged signing is the
+safer default and we keep it off the critical path. The gate pins the mode only
+so byte-equality can be asserted, which is what catches an encoding drift that
+cross-verification would hide.
+
+**Consequence for the codebase:** `publisher_id` now lives in
+`pq_core::publisher_id`, not in three places. `crates/pq-core/tests/interop_vectors.rs`
+freezes the G2 public key, its `publisher_id`, and the full canonical
+`PriceUpdate` encoding as golden vectors, so `cargo test` catches a layout change
+without needing node or `ml-dsa` installed.
+
+**Why `gates/g2-mldsa` is its own cargo workspace:** adding `ml-dsa` to the main
+workspace would re-resolve `Cargo.lock`, which pins three solana crates to
+wincode 0.5.x (D10). Verified after the fact: the main lockfile is unchanged and
+`./scripts/check-pins.sh` still passes.
+
+## D14 — G3 passed: the browser can sign vault withdrawals, byte-identically
+
+Gate G3 compiles the Winternitz signer to `wasm32-unknown-unknown` and signs a
+`VaultAction` in node. Sixteen checks, all passing, via
+`./gates/g3-wasm/run.sh`. `plan.md`'s fallbacks — a TS port of WOTS, or a CLI
+signer for PQ withdrawals — are not needed.
+
+The bar was **byte-identical output**, not "both verify". Keccak-256 reaches
+`solana-keccak-hasher` through the `sol_keccak256` syscall on SBF and the `sha3`
+crate elsewhere, and because salts are derived rather than sampled (D9) the
+whole operation is a pure function of `(seed, domain, seq, digest)`. WASM and
+native agree on the verifying key, the next key, the digest, the 849-byte
+signature, the 186-byte message, *and* the salt trial index — so both targets
+walked the same candidate sequence. Native then verifies the WASM signature and
+rejects a tampered one.
+
+| | |
+|---|---|
+| `g3_bg.wasm` | **39 KB** release, after `wasm-opt` |
+| Signing | ~9–11 ms |
+| Salt trials for the vector | 57 (`MAX_TRIALS` is 4096) |
+
+39 KB ships without lazy-loading. The gate also asserts that signing the same
+position twice in WASM is byte-identical, which is the browser-side form of the
+write-ahead rule: a user double-clicking *Withdraw* must cause a rebroadcast of
+one signature, never two signatures from one one-time key.
+
+**The trap, for whoever adds WASM elsewhere:** `solana-winternitz` gates
+`hazmat` behind its `sign` feature, and that feature pulls `getrandom` — so
+getrandom must *link* even though this code never calls it. getrandom 0.3
+refuses to build for `wasm32-unknown-unknown` unless a backend is named, and the
+cargo feature alone is insufficient; it also needs a build-level cfg:
+
+- `features = ["wasm_js"]` under `[target.'cfg(target_arch = "wasm32")'.dependencies]`
+- `rustflags = ['--cfg', 'getrandom_backend="wasm_js"']` in `.cargo/config.toml`
+
+Omitting either fails with *"the wasm32-unknown-unknown targets are not
+supported by default"*, which does not name the crate at fault.
+
+Tooling: `wasm-pack` 0.13.1 installed to `~/.local/bin` from the GitHub release
+tarball. It is not in the repo and not a cargo dependency; `run.sh` prints the
+install command if it is missing.

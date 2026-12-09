@@ -1,0 +1,16 @@
+# Deliberately its own workspace root. This gate pulls in RustCrypto's `ml-dsa`,
+# and keeping it out of the program's workspace means it cannot perturb the
+# dependency graph that `scripts/check-pins.sh` guards.
+[workspace]
+
+[package]
+name = "g2-mldsa"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bs58 = "0.5.1"
+hex = "0.4.3"
+ml-dsa = "0.1.2"
+pq-core = { path = "../../../crates/pq-core" }

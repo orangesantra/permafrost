@@ -1,0 +1,5 @@
+# getrandom 0.3 requires the backend to be selected at the build level, not just
+# by a cargo feature. Without this the wasm32 build fails with
+# "the wasm32-unknown-unknown targets are not supported by default".
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

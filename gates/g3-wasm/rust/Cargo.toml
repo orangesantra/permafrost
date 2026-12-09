@@ -1,0 +1,30 @@
+# Its own workspace root, like gates/g2-mldsa: wasm-bindgen and getrandom's
+# wasm backend must not re-resolve the program's Cargo.lock (see ../../CLAUDE.md).
+[workspace]
+
+[package]
+name = "g3-wots-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# cdylib for wasm-pack, rlib so the native bin can share the same code.
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "g3-native"
+path = "src/bin/native.rs"
+
+[dependencies]
+pq-core = { path = "../../../crates/pq-core" }
+# `sign` gates the `hazmat` module we need; it also pulls getrandom, which we
+# never call -- salts are derived (see docs/decisions.md D9).
+solana-winternitz = { version = "0.3.0", features = ["sign"] }
+wasm-bindgen = "0.2"
+hex = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# getrandom 0.3 refuses to build for wasm32-unknown-unknown unless a backend is
+# named. Paired with the rustflags in .cargo/config.toml.
+getrandom = { version = "0.3", features = ["wasm_js"] }

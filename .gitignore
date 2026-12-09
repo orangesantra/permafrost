@@ -18,3 +18,8 @@ node_modules/
 .next/
 
 plan.md
+
+# Gate scratch (G2 interop runner)
+gates/*/rust/target/
+gates/*/js/node_modules/
+gates/*/js/pkg/

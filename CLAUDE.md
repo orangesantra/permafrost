@@ -73,6 +73,23 @@ instruction at runtime with `DeclaredProgramIdMismatch`. The upgrade keypair is
 backed up at `keys/program-permafrost.json` because `cargo clean` deletes
 `target/deploy/`; see `docs/decisions.md` D12.
 
+## Cross-language gates
+
+Three implementations share the layouts in `pq-core`: the program, the publisher
+and the browser. Two gates hold the non-Rust ones to byte-equality, and both
+live outside the cargo workspace so their dependencies cannot re-resolve the
+program's `Cargo.lock`:
+
+```sh
+./gates/g2-mldsa/run.sh    # ML-DSA-65: Rust `ml-dsa` vs @noble/post-quantum
+./gates/g3-wasm/run.sh     # Winternitz signing: wasm32 vs native
+```
+
+They need node and `wasm-pack`, so they are not part of `cargo test`.
+`crates/pq-core/tests/interop_vectors.rs` freezes their key vectors — the
+canonical `PriceUpdate` encoding and `publisher_id` — where every build sees
+them. If you change a signed layout, that test fails first; run the gates next.
+
 ## Adding a dependency
 
 The root `Cargo.lock` pins a graph that anchor-lang 1.2.2 and LiteSVM 0.15 both

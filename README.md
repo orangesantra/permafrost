@@ -8,6 +8,9 @@ USD-capped hot path.
 > **Status: in development** for the Long Tail CoinGecko hackathon on Solana.
 > Devnet only. The cryptography libraries used here are unaudited. Not for
 > production funds.
+>
+> Program: [`D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD`](https://explorer.solana.com/address/D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD?cluster=devnet)
+> on devnet, IDL published on-chain.
 
 ## Why
 
@@ -44,6 +47,8 @@ Permafrost addresses the part of that problem a contract actually can:
 | Verifying key | 41 bytes |
 | `update_price` transaction | 1,185 / 1,232 bytes |
 | Signatures per key | 1 (key rotates every update) |
+| ML-DSA-65 Rust ↔ browser | byte-identical; 13/13 interop checks |
+| Browser WOTS signer | 39 KB wasm, ~9 ms, byte-identical to native |
 
 Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).
 The engineering decisions behind them: [`docs/decisions.md`](docs/decisions.md).
@@ -55,6 +60,7 @@ crates/pq-core/        Canonical signed byte layouts. Single source of truth.
 programs/permafrost/   Anchor program: feed + vault, on-chain WOTS verification
 services/              Oracle publisher (CoinGecko → sign → submit)
 app/                   Next.js frontend: scanner, oracle, vault
+gates/                 Cross-language conformance gates (g2-mldsa, g3-wasm)
 docs/                  Decisions, measurements, threat model
 ```
 

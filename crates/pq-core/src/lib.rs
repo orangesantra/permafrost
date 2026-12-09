@@ -217,3 +217,17 @@ pub fn feed_seed_hash(
 ) -> [u8; 32] {
     solana_keccak_hasher::hashv(&[&publisher_id[..], &feed_id[..], &key0[..]]).to_bytes()
 }
+
+/// `Feed.publisher_id`: Keccak-256 of the publisher's ML-DSA-65 verifying key.
+///
+/// Three parties compute this independently — the publisher when it creates a
+/// feed, the program when it stores it, and the browser when it checks an
+/// attestation against the key it was served — so it lives here rather than
+/// being spelled out in each. `gates/g2-mldsa` asserts that the JS side agrees
+/// byte for byte.
+///
+/// Takes a slice, not `[u8; 1952]`: the caller holds the key in whatever form
+/// its ML-DSA library hands back, and an array would force a copy for nothing.
+pub fn publisher_id(ml_dsa_public_key: &[u8]) -> [u8; 32] {
+    solana_keccak_hasher::hash(ml_dsa_public_key).to_bytes()
+}
