@@ -13,6 +13,8 @@ use pq_core::{publisher_id, PriceUpdate, PRICE_MSG_LEN, WOTS_KEY_LEN};
 /// as produced by `ml-dsa` 0.1.2 and reproduced by noble from the same seed.
 const G2_PUBKEY: &[u8; 1952] = include_bytes!("fixtures/g2-mldsa65-pubkey.bin");
 
+const FEED_ID_SOL_USD: &str = "7dd64364c452d86f05a7dbc046e23076500e41c1ac27c327716bbb266dac93ed";
+
 const G2_PUBLISHER_ID: &str = "fc494a05b16391ca13e586c3a435669169903050d4174201e494a2e775c4c4c2";
 
 /// Byte-for-byte what `gates/g2-mldsa` signs, and what noble verified.
@@ -91,4 +93,29 @@ fn i3_price_update_encoding_is_frozen() {
 
     assert_eq!(msg.len(), PRICE_MSG_LEN);
     assert_eq!(to_hex(&msg), G2_PRICE_MSG);
+}
+
+#[test]
+fn i4_feed_id_is_stable_and_domain_separated() {
+    use pq_core::{feed_id_from_label, feed_seed_hash, publisher_id, WOTS_KEY_LEN};
+
+    let sol = feed_id_from_label("SOL/USD");
+    // Frozen: scripts/init-feeds derives the feed address from this, so a
+    // change here orphans every existing feed account.
+    assert_eq!(to_hex(&sol), FEED_ID_SOL_USD);
+
+    // Deterministic, and sensitive to the label.
+    assert_eq!(sol, feed_id_from_label("SOL/USD"));
+    assert_ne!(sol, feed_id_from_label("SOL/USDC"));
+    assert_ne!(sol, feed_id_from_label("sol/usd"));
+    assert_ne!(sol, feed_id_from_label(""));
+
+    // Three functions in this crate map bytes to 32 bytes through Keccak. They
+    // must not collide, or an id could be forged from the wrong preimage.
+    let as_32: [u8; 32] = sol;
+    assert_ne!(to_hex(&publisher_id(b"SOL/USD")), to_hex(&sol));
+    assert_ne!(
+        to_hex(&feed_seed_hash(&as_32, &as_32, &[0u8; WOTS_KEY_LEN])),
+        to_hex(&sol)
+    );
 }

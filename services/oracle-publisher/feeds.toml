@@ -1,0 +1,47 @@
+# Feeds this publisher signs. Swapping a mint needs no code change.
+#
+# `source` selects the CoinGecko endpoint:
+#   simple_price  -> /simple/price?ids=<coingecko_id>&vs_currencies=usd&include_last_updated_at=true
+#   onchain_token -> /onchain/simple/networks/solana/token_price/<mint>
+#
+# Long-tail mints came from trending_pools on 2026-12-09. Trending skews toward
+# memecoins and liquidity can fall fast, so re-check before the demo and prefer
+# the steadier names. See docs/coingecko-notes.md.
+
+[[feed]]
+label = "SOL/USD"
+source = "simple_price"
+coingecko_id = "solana"
+# Majors have deep liquidity everywhere; the floor does not apply.
+max_deviation_pct = 25
+
+[[feed]]
+label = "BTC/USD"
+source = "simple_price"
+coingecko_id = "bitcoin"
+max_deviation_pct = 25
+
+# SPCX: tokenised equity, ~$4.3M reserve and ~$11.9M daily volume. The most
+# stable of the long-tail candidates, so it leads the demo.
+[[feed]]
+label = "SPCX/USD"
+source = "onchain_token"
+mint = "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb"
+min_liquidity_usd = 250000
+max_deviation_pct = 25
+
+[[feed]]
+label = "ACT/USD"
+source = "onchain_token"
+mint = "GJAFwWjJ3vnTsrQVabjBVK2TYB1YtRCQXRDfDgUnpump"
+min_liquidity_usd = 250000
+# Memecoins genuinely move more than 25% in a minute; a tighter bound would
+# reject real data. The two-consecutive-reads rule still gates a single spike.
+max_deviation_pct = 40
+
+[[feed]]
+label = "STONK/USD"
+source = "onchain_token"
+mint = "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx"
+min_liquidity_usd = 250000
+max_deviation_pct = 40

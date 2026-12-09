@@ -45,6 +45,9 @@ const _: () = {
 pub const DOMAIN_PRICE: &[u8] = b"PERMAFROST:PRICE:v1";
 /// Domain tag for vault actions, zero-padded to 32 bytes.
 pub const DOMAIN_VAULT: &[u8] = b"PERMAFROST:VAULT:v1";
+/// Domain tag for [`feed_id_from_label`]. Not zero-padded: it is hashed, not
+/// embedded in a message.
+pub const DOMAIN_FEED_ID: &[u8] = b"PERMAFROST:FEED-ID:v1";
 
 /// Oldest a feed may be and still authorise a hot-path withdrawal.
 pub const MAX_STALENESS_SECS: i64 = 180;
@@ -230,4 +233,17 @@ pub fn feed_seed_hash(
 /// its ML-DSA library hands back, and an array would force a copy for nothing.
 pub fn publisher_id(ml_dsa_public_key: &[u8]) -> [u8; 32] {
     solana_keccak_hasher::hash(ml_dsa_public_key).to_bytes()
+}
+
+/// `feed_id` for a human label such as `"SOL/USD"`.
+///
+/// The publisher derives this when it signs, `scripts/init-feeds` derives it
+/// when it creates the account, and the frontend derives it to find a feed by
+/// name. Deriving it from the label keeps it stable across restarts and legible
+/// in logs, with no registry to keep in sync.
+///
+/// Domain-separated so it cannot collide with [`feed_seed_hash`] or
+/// [`publisher_id`], which also produce 32 bytes from Keccak.
+pub fn feed_id_from_label(label: &str) -> [u8; 32] {
+    solana_keccak_hasher::hashv(&[DOMAIN_FEED_ID, label.as_bytes()]).to_bytes()
 }

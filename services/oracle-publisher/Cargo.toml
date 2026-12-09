@@ -1,0 +1,30 @@
+# Its own workspace root, like gates/*. The publisher needs reqwest, tokio,
+# ml-dsa and transaction-building crates; none of them may re-resolve the
+# program's Cargo.lock, which pins three solana crates to wincode 0.5.x
+# (see ../../CLAUDE.md, docs/decisions.md D10).
+[workspace]
+
+[package]
+name = "oracle-publisher"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89.0"
+publish = false
+
+[dependencies]
+pq-core = { path = "../../crates/pq-core" }
+
+serde = { version = "1", features = ["derive"] }
+# `raw_value` lets a JSON number be read as its literal source text. /simple/price
+# returns `usd` as a number, and letting it land in an f64 would alter the value
+# before it is signed (CLAUDE.md rule 3).
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "0.8"
+
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs", "signal"] }
+
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

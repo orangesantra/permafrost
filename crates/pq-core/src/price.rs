@@ -30,6 +30,27 @@ pub enum PriceParseError {
     Overflow,
 }
 
+impl core::fmt::Display for PriceParseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "price string was empty",
+            Self::InvalidChar => {
+                "price contained a character that is not a digit, sign, dot or exponent marker"
+            }
+            Self::Malformed => "price had more than one dot or exponent marker",
+            Self::Negative => "price was negative",
+            Self::Zero => "price was zero",
+            Self::ExponentOutOfRange => "price exponent fell outside the representable range",
+            Self::Overflow => "price mantissa did not fit in i64",
+        })
+    }
+}
+
+// `core::error::Error` rather than `std::error::Error`, so this still works in
+// the `no_std` program while letting off-chain callers use it as a source in an
+// error chain.
+impl core::error::Error for PriceParseError {}
+
 /// Parse a decimal price string into `(mantissa, expo)` such that
 /// `value == mantissa * 10^expo`, with at most [`MAX_SIG_DIGITS`] significant
 /// digits and `expo` inside `EXPO_MIN..=EXPO_MAX`.
