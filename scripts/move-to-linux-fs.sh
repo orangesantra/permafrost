@@ -18,25 +18,27 @@ if [[ -e "$DEST" ]]; then
   exit 1
 fi
 
-echo "Copying $SRC -> $DEST (skipping target/, node_modules/, .next/)"
+echo "Copying $SRC -> $DEST (skipping build artifacts)"
 mkdir -p "$DEST"
+# Copies dotfiles too, so .env and keys/ come across with everything else.
 tar -C "$SRC" \
     --exclude=./target --exclude=./node_modules --exclude=./.next \
     --exclude=./app/node_modules --exclude=./app/.next \
+    --exclude='./gates/*/rust/target' --exclude='./gates/*/js/node_modules' \
+    --exclude='./gates/*/js/pkg' \
     -cf - . | tar -C "$DEST" -xf -
 
 cat <<MSG
 
 Done. The original at $SRC is unchanged.
 
-Next:
+.env, keys/ and the git history came across with it -- the copy is complete and
+ready to build. Verify, then work only from $DEST so the two cannot diverge:
+
   cd $DEST
   ./scripts/check-pins.sh
-  anchor build
+  cargo test && anchor build
 
-Keys and .env are not in git; copy them across yourself if you created any:
-  cp -r $SRC/keys $DEST/ 2>/dev/null || true
-  cp $SRC/.env $DEST/ 2>/dev/null || true
-
-Once you are happy, build only from $DEST so the two copies cannot diverge.
+Two copies of keys/ now exist. Delete the old tree once you are satisfied:
+  rm -rf $SRC
 MSG
