@@ -112,6 +112,33 @@ is 35 bytes smaller than `update_price` despite the extra account. This
 **corrects the 9-byte estimate** in `docs/decisions.md` D5, which predated the
 instruction. The buffer-PDA fallback planned for it is not needed.
 
+### Vault exercised on devnet (2026-12-09)
+
+A full lifecycle through `oracle-publisher vault`, against the live program.
+Vault `6zRvu7VQMGbXvVyyz2XoAAAara9G1npSDXBvkmdXcNqk`, $100/day cap,
+SOL/USD feed.
+
+| Step | Transaction | Result |
+|---|---|---|
+| `open_vault` | 358 B | Hybrid, seq 0 |
+| `deposit` 0.5 SOL | 252 B | balance 0.5007 SOL |
+| `withdraw_pq` 0.1 SOL | 1,190 B | seq 0 → 1, key rotated, salt trial 29 |
+| `withdraw_ed25519` 0.1 SOL | 253 B | charged $6.287 of $100 |
+| `withdraw_ed25519` 10 SOL | — | refused, `DailyLimitExceeded` ($628.70 vs $93.71 left) |
+| `lockdown` | 1,149 B | mode → PqOnly, seq 1 → 2 |
+| `withdraw_ed25519` after | — | refused, `VaultLocked` |
+| `withdraw_pq` after | 1,190 B | **still works**, seq 2 → 3, salt trial 71 |
+
+`withdraw_pq` measures 1,190 bytes here against V10's 1,150 in LiteSVM: the
+difference is the ComputeBudget instruction a real submission adds, which
+confirms the ~41-byte allowance in `docs/decisions.md` D5's correction.
+
+The last two rows are the point of the design: lockdown kills the
+quantum-vulnerable path and leaves the hash-based one working.
+
+Salt trials were 29 and 71 of the 4,096 allowed — tens of attempts is normal
+for the DKKW25 target-sum construction.
+
 ## Transaction wire sizes
 
 Real signed transactions, serialised and measured. Limit is **1,232 bytes**.

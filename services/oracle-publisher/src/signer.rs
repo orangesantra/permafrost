@@ -224,6 +224,83 @@ impl Signer {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Vault actions
+// ---------------------------------------------------------------------------
+
+/// A signed vault action, ready to submit.
+#[derive(Debug, Clone)]
+pub struct SignedVaultAction {
+    pub payload: [u8; pq_core::VAULT_MSG_LEN],
+    pub digest: [u8; DIGEST_LEN],
+    pub next_key: [u8; WOTS_KEY_LEN],
+    pub wots_signature: [u8; WOTS_SIG_LEN],
+    pub salt_trial: u32,
+}
+
+impl Signer {
+    /// Sign a vault action at position `seq`.
+    ///
+    /// `domain` is the vault's KDF domain — the slot `feed_id` fills for feeds.
+    /// `on_chain_current_key` is checked against the derived key first (T6), so
+    /// a wrong seed or domain cannot spend a key position on a signature the
+    /// program will reject.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sign_vault_action(
+        &self,
+        program_id: &[u8; 32],
+        vault: &[u8; 32],
+        domain: &[u8; 32],
+        seq: u64,
+        action: pq_core::VaultActionKind,
+        amount: u64,
+        destination: &[u8; 32],
+        on_chain_current_key: &[u8; WOTS_KEY_LEN],
+    ) -> Result<SignedVaultAction, Error> {
+        let secret = self.secret_at(domain, seq)?;
+        let derived = secret.verifying_key().to_bytes();
+        // T6, before anything irreversible.
+        if &derived != on_chain_current_key {
+            return Err(Error::KeyMismatch {
+                seq,
+                derived: hex(&derived),
+                on_chain: hex(on_chain_current_key),
+            });
+        }
+
+        let next_key = self.verifying_key_at(domain, seq + 1)?;
+        let vault_action = pq_core::VaultAction {
+            program_id,
+            vault,
+            seq,
+            action,
+            amount,
+            destination,
+            next_key: &next_key,
+        };
+        let payload = vault_action.canonical_bytes();
+        let digest = vault_action.digest();
+
+        let mut signed = None;
+        for trial in 0..MAX_TRIALS {
+            let salt = derive_salt(&self.wots_seed, domain, seq, &digest, trial);
+            if let Some(sig) = secret.sign_at_with_salt(0, &digest, &salt) {
+                signed = Some((sig.to_bytes(), trial));
+                break;
+            }
+        }
+        let (wots_signature, salt_trial) = signed.ok_or(Error::SaltExhausted { seq })?;
+
+        Ok(SignedVaultAction {
+            payload,
+            digest,
+            next_key,
+            wots_signature,
+            salt_trial,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

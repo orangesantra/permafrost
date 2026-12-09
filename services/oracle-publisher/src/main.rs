@@ -1,10 +1,23 @@
 //! Permafrost oracle publisher.
 //!
 //! ```text
-//! oracle-publisher plan         show each feed's address and key0; sends nothing
-//! oracle-publisher init-feeds   create any feed that does not exist yet
-//! oracle-publisher run [--once] fetch, sign and submit on a loop
+//! oracle-publisher plan                       feed addresses and key0; sends nothing
+//! oracle-publisher init-feeds                 create any feed that does not exist
+//! oracle-publisher run [--once]               fetch, sign and submit on a loop
+//!
+//! oracle-publisher vault address <label> <feed> <owner> <usd/day>
+//! oracle-publisher vault show    <label> <feed> <owner> <usd/day>
+//! oracle-publisher vault open    <label> <feed> <owner> <usd/day>
+//! oracle-publisher vault deposit <label> <feed> <owner> <usd/day> <sol>
+//! oracle-publisher vault withdraw-pq <label> <feed> <owner> <usd/day> <dest> <sol>
+//! oracle-publisher vault withdraw-ed25519 <label> <feed> <owner> <usd/day> <keypair> <sol>
+//! oracle-publisher vault lockdown <label> <feed> <owner> <usd/day>
 //! ```
+//!
+//! The vault commands all take the full policy, because the address *is* the
+//! policy: label, feed, owner and daily limit together derive it. Passing them
+//! every time is deliberate — it means a typo produces "vault does not exist"
+//! rather than acting on a different vault.
 //!
 //! `plan` exists because a feed's address is derived from its *first* key, so
 //! every feed is bound to `ORACLE_WOTS_SEED_HEX` permanently. Losing that seed
@@ -13,6 +26,7 @@
 
 use std::{process::ExitCode, time::Duration};
 
+use anyhow::Context as _;
 use oracle_publisher::{
     chain, coingecko,
     config::{self, FeedConfig},
@@ -20,6 +34,7 @@ use oracle_publisher::{
     rpc,
     signer::Signer,
     state::Store,
+    vault_cli,
 };
 
 fn main() -> ExitCode {
@@ -69,7 +84,10 @@ async fn dispatch() -> anyhow::Result<()> {
         "plan" => plan(&ctx, &feeds).await,
         "init-feeds" => init_feeds(&ctx, &feeds).await,
         "run" => run(&ctx, &feeds, once).await,
-        other => anyhow::bail!("unknown command {other:?}; expected plan, init-feeds or run"),
+        "vault" => vault(&ctx, &args[1..]).await,
+        other => {
+            anyhow::bail!("unknown command {other:?}; expected plan, init-feeds, run or vault")
+        }
     }
 }
 
@@ -204,6 +222,72 @@ async fn run(ctx: &Context, feeds: &[FeedConfig], once: bool) -> anyhow::Result<
         }
         tokio::time::sleep(Duration::from_secs(interval)).await;
     }
+}
+
+/// Dispatch a `vault` subcommand.
+///
+/// Arguments are positional rather than flagged: this is a reference client for
+/// the frontend, and keeping it dependency-free keeps the publisher's build
+/// small.
+async fn vault(ctx: &Context, args: &[String]) -> anyhow::Result<()> {
+    let sub = args.first().map(String::as_str).unwrap_or("");
+    let rest = &args[1.min(args.len())..];
+    if rest.len() < 4 {
+        anyhow::bail!(
+            "usage: vault {sub} <label> <feed> <owner> <usd-per-day> [...]\n\
+             the four policy fields derive the address, so all are required"
+        );
+    }
+    let label = &rest[0];
+    let feed = chain::parse_pubkey(&rest[1])?;
+    let owner = chain::parse_pubkey(&rest[2])?;
+    let limit = vault_cli::parse_usd(&rest[3])?;
+    let extra = &rest[4..];
+
+    let (address, key0) = vault_cli::address(ctx, label, &feed, &owner, limit)?;
+
+    match sub {
+        "address" => {
+            println!("{address}");
+            println!("  key0 {}", hex_full(&key0));
+            Ok(())
+        }
+        "show" => vault_cli::show(ctx, &address).await,
+        "open" => vault_cli::open(ctx, label, &feed, &owner, limit)
+            .await
+            .map(|_| ()),
+        "deposit" => {
+            let sol = extra.first().context("expected a SOL amount")?;
+            vault_cli::deposit(ctx, &address, vault_cli::parse_sol(sol)?).await
+        }
+        "withdraw-pq" => {
+            let destination =
+                chain::parse_pubkey(extra.first().context("expected a destination")?)?;
+            let sol = extra.get(1).context("expected a SOL amount")?;
+            vault_cli::withdraw_pq(
+                ctx,
+                label,
+                &address,
+                &destination,
+                vault_cli::parse_sol(sol)?,
+            )
+            .await
+        }
+        "withdraw-ed25519" => {
+            let keypair = extra.first().context("expected the owner keypair path")?;
+            let sol = extra.get(1).context("expected a SOL amount")?;
+            vault_cli::withdraw_ed25519(ctx, &address, keypair, vault_cli::parse_sol(sol)?).await
+        }
+        "lockdown" => vault_cli::lockdown(ctx, label, &address).await,
+        other => anyhow::bail!(
+            "unknown vault subcommand {other:?}; expected address, show, open, deposit, \
+             withdraw-pq, withdraw-ed25519 or lockdown"
+        ),
+    }
+}
+
+fn hex_full(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn short(bytes: &[u8]) -> String {

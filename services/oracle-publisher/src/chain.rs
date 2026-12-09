@@ -31,6 +31,9 @@ pub const COMPUTE_UNIT_LIMIT: u32 = 60_000;
 /// The 1,232-byte packet limit. Asserted before every submission.
 pub const MAX_TX_BYTES: usize = 1232;
 
+/// The System Program, needed by `open_vault` and `deposit`.
+pub const SYSTEM_PROGRAM: Pubkey = solana_pubkey::pubkey!("11111111111111111111111111111111");
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("reading {path}: {source}")]
@@ -58,6 +61,11 @@ pub enum Error {
     },
     #[error(transparent)]
     Decode(#[from] program::DecodeError),
+    #[error("signing the transaction: {source}")]
+    Signing {
+        #[source]
+        source: solana_signer::SignerError,
+    },
 }
 
 /// Load the fee payer from a 64-byte keypair JSON file.
@@ -201,22 +209,214 @@ pub async fn read_feed(
     feed: &Pubkey,
 ) -> Result<program::Feed, Error> {
     let address = feed.to_string();
-    let (data, owner) = rpc.account(&address).await?;
+    let account = rpc.account(&address).await?;
     let expected = program_id.to_string();
     // A wrong-program account of the right size would decode to a plausible
     // `seq`, and signing at the wrong position is unrecoverable.
-    if owner != expected {
+    if account.owner != expected {
         return Err(Error::WrongOwner {
             address,
-            owner,
+            owner: account.owner,
             expected,
         });
     }
-    Ok(program::Feed::decode(&data)?)
+    Ok(program::Feed::decode(&account.data)?)
 }
 
 pub fn serialize(tx: &VersionedTransaction) -> Vec<u8> {
     bincode::serialize(tx).expect("transaction serialises")
+}
+
+// ---------------------------------------------------------------------------
+// Vault
+// ---------------------------------------------------------------------------
+
+/// PDA seed prefix, matching `programs/permafrost/src/constants.rs`.
+pub const VAULT_SEED: &[u8] = b"vault";
+
+/// The vault's address.
+///
+/// Every policy field is in the seed, so a front-runner cannot open this
+/// address with a feed they control or a different allowance — they can only
+/// create a different vault somewhere else.
+pub fn vault_address(
+    program_id: &Pubkey,
+    key0: &[u8; WOTS_KEY_LEN],
+    owner_ed25519: &Pubkey,
+    feed: &Pubkey,
+    daily_limit_usd_e6: u64,
+) -> (Pubkey, u8) {
+    let hash = pq_core::vault_seed_hash(
+        key0,
+        &owner_ed25519.to_bytes(),
+        &feed.to_bytes(),
+        daily_limit_usd_e6,
+    );
+    Pubkey::derive_program_address(&[VAULT_SEED, &hash], program_id)
+        .expect("a valid bump exists for these seeds")
+}
+
+fn finish(
+    instructions: &[Instruction],
+    payer: &Keypair,
+    blockhash: Hash,
+    extra: Option<&Keypair>,
+) -> Result<(VersionedTransaction, usize), Error> {
+    let message = Message::new_with_blockhash(instructions, Some(&payer.pubkey()), &blockhash);
+    // Deduplicate: the vault owner is often also the fee payer, and passing the
+    // same keypair twice is rejected with `TooManySigners` rather than ignored.
+    let second = extra.filter(|k| k.pubkey() != payer.pubkey());
+    let tx = match second {
+        None => VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[payer]),
+        Some(second) => {
+            VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[payer, second])
+        }
+    }
+    .map_err(|source| Error::Signing { source })?;
+    let wire = bincode::serialize(&tx).expect("transaction serialises");
+    if wire.len() > MAX_TX_BYTES {
+        return Err(Error::TooLarge { got: wire.len() });
+    }
+    Ok((tx, wire.len()))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn open_vault_tx(
+    program_id: &Pubkey,
+    vault: &Pubkey,
+    feed: &Pubkey,
+    payer: &Keypair,
+    blockhash: Hash,
+    key0: &[u8; WOTS_KEY_LEN],
+    owner_ed25519: &Pubkey,
+    daily_limit_usd_e6: u64,
+) -> Result<(VersionedTransaction, usize), Error> {
+    let ix = Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(payer.pubkey(), true),
+            AccountMeta::new(*vault, false),
+            AccountMeta::new_readonly(*feed, false),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM, false),
+        ],
+        data: program::encode_open_vault(key0, &owner_ed25519.to_bytes(), daily_limit_usd_e6),
+    };
+    finish(&[ix], payer, blockhash, None)
+}
+
+pub fn deposit_tx(
+    program_id: &Pubkey,
+    vault: &Pubkey,
+    depositor: &Keypair,
+    blockhash: Hash,
+    amount: u64,
+) -> Result<(VersionedTransaction, usize), Error> {
+    let ix = Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(depositor.pubkey(), true),
+            AccountMeta::new(*vault, false),
+            AccountMeta::new_readonly(SYSTEM_PROGRAM, false),
+        ],
+        data: program::encode_deposit(amount),
+    };
+    finish(&[ix], depositor, blockhash, None)
+}
+
+/// `withdraw_pq`. Two accounts and no more — see [`MAX_TX_BYTES`].
+#[allow(clippy::too_many_arguments)]
+pub fn withdraw_pq_tx(
+    program_id: &Pubkey,
+    vault: &Pubkey,
+    destination: &Pubkey,
+    payer: &Keypair,
+    blockhash: Hash,
+    seq: u64,
+    amount: u64,
+    next_key: &[u8; WOTS_KEY_LEN],
+    signature: &[u8; WOTS_SIG_LEN],
+) -> Result<(VersionedTransaction, usize), Error> {
+    let ix = Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(*vault, false),
+            AccountMeta::new(*destination, false),
+        ],
+        data: program::encode_withdraw_pq(seq, amount, next_key, signature),
+    };
+    finish(
+        &[compute_budget_ix(COMPUTE_UNIT_LIMIT), ix],
+        payer,
+        blockhash,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn lockdown_tx(
+    program_id: &Pubkey,
+    vault: &Pubkey,
+    payer: &Keypair,
+    blockhash: Hash,
+    seq: u64,
+    next_key: &[u8; WOTS_KEY_LEN],
+    signature: &[u8; WOTS_SIG_LEN],
+) -> Result<(VersionedTransaction, usize), Error> {
+    let ix = Instruction {
+        program_id: *program_id,
+        accounts: vec![AccountMeta::new(*vault, false)],
+        data: program::encode_lockdown(seq, next_key, signature),
+    };
+    finish(
+        &[compute_budget_ix(COMPUTE_UNIT_LIMIT), ix],
+        payer,
+        blockhash,
+        None,
+    )
+}
+
+/// `withdraw_ed25519`. The owner signs, and the funds must go to the owner.
+#[allow(clippy::too_many_arguments)]
+pub fn withdraw_ed25519_tx(
+    program_id: &Pubkey,
+    vault: &Pubkey,
+    feed: &Pubkey,
+    owner: &Keypair,
+    payer: &Keypair,
+    blockhash: Hash,
+    amount: u64,
+) -> Result<(VersionedTransaction, usize), Error> {
+    let ix = Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new_readonly(owner.pubkey(), true),
+            AccountMeta::new(*vault, false),
+            AccountMeta::new_readonly(*feed, false),
+            AccountMeta::new(owner.pubkey(), false),
+        ],
+        data: program::encode_withdraw_ed25519(amount),
+    };
+    // `finish` drops the duplicate when the owner is also the fee payer.
+    finish(&[ix], payer, blockhash, Some(owner))
+}
+
+/// Read a vault, confirming the account belongs to the program.
+pub async fn read_vault(
+    rpc: &rpc::Rpc,
+    program_id: &Pubkey,
+    vault: &Pubkey,
+) -> Result<program::Vault, Error> {
+    let address = vault.to_string();
+    let account = rpc.account(&address).await?;
+    let expected = program_id.to_string();
+    if account.owner != expected {
+        return Err(Error::WrongOwner {
+            address,
+            owner: account.owner,
+            expected,
+        });
+    }
+    Ok(program::Vault::decode(&account.data)?)
 }
 
 #[cfg(test)]

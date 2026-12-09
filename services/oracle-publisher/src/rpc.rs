@@ -10,6 +10,29 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde::Deserialize;
 use serde_json::json;
 
+/// Pull the useful lines out of a program log dump.
+///
+/// A failed simulation returns a dozen lines of invoke/consumed noise around
+/// one line that names the error. Showing only the `Program log:` lines keeps
+/// the signal.
+fn format_logs(logs: &Option<Vec<String>>) -> String {
+    match logs {
+        None => String::new(),
+        Some(logs) => {
+            let interesting: Vec<&str> = logs
+                .iter()
+                .filter(|l| l.starts_with("Program log:") || l.contains("Error Code:"))
+                .map(|l| l.trim_start_matches("Program log: "))
+                .collect();
+            if interesting.is_empty() {
+                String::new()
+            } else {
+                format!("\n  {}", interesting.join("\n  "))
+            }
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{method}: {source}")]
@@ -24,11 +47,13 @@ pub enum Error {
         status: u16,
         body: String,
     },
-    #[error("{method}: {message} (code {code})")]
+    #[error("{method}: {message} (code {code}){}", format_logs(program_logs))]
     Rpc {
         method: &'static str,
         code: i64,
         message: String,
+        /// The program's logs, when the RPC supplied them.
+        program_logs: Option<Vec<String>>,
     },
     #[error("{method}: decoding response: {source}")]
     Decode {
@@ -56,6 +81,17 @@ struct Envelope<T> {
 struct RpcError {
     code: i64,
     message: String,
+    /// Simulation failures carry the program's own logs here. Anchor prints the
+    /// error *name* in those logs, so surfacing them turns an opaque
+    /// "custom program error: 0x177d" into "Error Code: DailyLimitExceeded".
+    #[serde(default)]
+    data: Option<RpcErrorData>,
+}
+
+#[derive(Deserialize)]
+struct RpcErrorData {
+    #[serde(default)]
+    logs: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +104,16 @@ struct AccountValue {
     /// `[data, encoding]`.
     data: (String, String),
     owner: String,
+    lamports: u64,
+}
+
+/// An account as fetched. `owner` lets the caller confirm the account really
+/// belongs to the program it expects before trusting `data`.
+#[derive(Debug, Clone)]
+pub struct FetchedAccount {
+    pub data: Vec<u8>,
+    pub owner: String,
+    pub lamports: u64,
 }
 
 #[derive(Deserialize)]
@@ -135,18 +181,19 @@ impl Rpc {
                 method,
                 code: e.code,
                 message: e.message,
+                program_logs: e.data.and_then(|d| d.logs),
             });
         }
         envelope.result.ok_or_else(|| Error::Rpc {
             method,
             code: 0,
             message: "response had neither result nor error".into(),
+            program_logs: None,
         })
     }
 
-    /// Raw account data, base64-decoded. Also returns the owner so the caller
-    /// can confirm the account belongs to the program it expects.
-    pub async fn account(&self, address: &str) -> Result<(Vec<u8>, String), Error> {
+    /// Raw account data, base64-decoded, with its owner and balance.
+    pub async fn account(&self, address: &str) -> Result<FetchedAccount, Error> {
         const METHOD: &str = "getAccountInfo";
         let result: ValueOf<Option<AccountValue>> = self
             .call(
@@ -163,7 +210,11 @@ impl Rpc {
                 method: METHOD,
                 source,
             })?;
-        Ok((data, value.owner))
+        Ok(FetchedAccount {
+            data,
+            owner: value.owner,
+            lamports: value.lamports,
+        })
     }
 
     /// Latest blockhash and the height past which it expires.
@@ -290,5 +341,71 @@ mod tests {
             v.value[0].as_ref().unwrap()["confirmationStatus"],
             "confirmed"
         );
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    /// A real devnet response: the vault's daily cap refusing a withdrawal.
+    /// Built with `json!` rather than a raw string, because the log lines
+    /// contain punctuation that makes a multi-line literal easy to get wrong.
+    fn simulation_failure() -> serde_json::Value {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {
+                "code": -32002,
+                "message": "Transaction simulation failed: Error processing Instruction 0: custom program error: 0x177d",
+                "data": {
+                    "err": {"InstructionError": [0, {"Custom": 6013}]},
+                    "unitsConsumed": 11234,
+                    "logs": [
+                        "Program D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD invoke [1]",
+                        "Program log: Instruction: WithdrawEd25519",
+                        "Program log: AnchorError thrown in programs/permafrost/src/instructions/withdraw_ed25519.rs:88. Error Code: DailyLimitExceeded. Error Number: 6013. Error Message: withdrawal would exceed the daily USD allowance.",
+                        "Program D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD consumed 11234 of 200000 compute units",
+                        "Program D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD failed: custom program error: 0x177d"
+                    ]
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn r6_a_simulation_failure_surfaces_the_error_name_not_just_a_hex_code() {
+        let envelope: Envelope<serde_json::Value> =
+            serde_json::from_value(simulation_failure()).unwrap();
+        let e = envelope.error.expect("an error");
+        let logs = e.data.and_then(|d| d.logs);
+        let rendered = Error::Rpc {
+            method: "sendTransaction",
+            code: e.code,
+            message: e.message,
+            program_logs: logs,
+        }
+        .to_string();
+
+        // The hex code alone is useless to whoever is reading the terminal.
+        assert!(
+            rendered.contains("Error Code: DailyLimitExceeded"),
+            "got: {rendered}"
+        );
+        assert!(rendered.contains("Instruction: WithdrawEd25519"));
+        // The invoke/consumed noise is dropped.
+        assert!(!rendered.contains("consumed 11234"));
+    }
+
+    #[test]
+    fn r7_an_error_without_logs_still_renders() {
+        let rendered = Error::Rpc {
+            method: "getAccountInfo",
+            code: -32602,
+            message: "Invalid param".into(),
+            program_logs: None,
+        }
+        .to_string();
+        assert_eq!(rendered, "getAccountInfo: Invalid param (code -32602)");
     }
 }

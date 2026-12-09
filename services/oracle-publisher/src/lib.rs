@@ -16,3 +16,4 @@ pub mod rpc;
 pub mod sanity;
 pub mod signer;
 pub mod state;
+pub mod vault_cli;

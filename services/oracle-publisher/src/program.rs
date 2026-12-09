@@ -48,8 +48,10 @@ pub struct Feed {
 pub enum DecodeError {
     #[error("feed account is {got} bytes, expected {FEED_ACCOUNT_LEN}")]
     Length { got: usize },
-    #[error("account discriminator {got:02x?} is not a Feed; wrong address or wrong program")]
+    #[error("account discriminator {got:02x?} does not match the expected type; wrong address or wrong program")]
     Discriminator { got: [u8; 8] },
+    #[error("vault mode {got} is unknown; this client is older than the program")]
+    UnknownMode { got: u8 },
 }
 
 /// A little-endian reader that cannot read past its slice.
@@ -155,6 +157,147 @@ pub fn encode_init_feed(
     out.extend_from_slice(publisher_id);
     out.extend_from_slice(feed_id);
     out.extend_from_slice(key0);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Vault
+// ---------------------------------------------------------------------------
+
+pub const OPEN_VAULT_DISCRIMINATOR: [u8; 8] = [0xb5, 0xf8, 0xe4, 0x43, 0x06, 0xaf, 0x25, 0xa7];
+pub const DEPOSIT_DISCRIMINATOR: [u8; 8] = [0xf2, 0x23, 0xc6, 0x89, 0x52, 0xe1, 0xf2, 0xb6];
+pub const WITHDRAW_PQ_DISCRIMINATOR: [u8; 8] = [0x2e, 0xab, 0xff, 0xc4, 0x6f, 0xe7, 0x83, 0x19];
+pub const WITHDRAW_ED25519_DISCRIMINATOR: [u8; 8] =
+    [0xf8, 0x91, 0x86, 0x5d, 0x68, 0x1c, 0x3e, 0x95];
+pub const LOCKDOWN_DISCRIMINATOR: [u8; 8] = [0x15, 0x42, 0x66, 0x23, 0xe9, 0xbc, 0x8b, 0x09];
+pub const VAULT_DISCRIMINATOR: [u8; 8] = [0xd3, 0x08, 0xe8, 0x2b, 0x02, 0x98, 0x75, 0x77];
+
+/// `withdraw_pq` instruction data: discriminator + seq + amount + key + signature.
+pub const WITHDRAW_PQ_DATA_LEN: usize = 8 + 8 + 8 + WOTS_KEY_LEN + WOTS_SIG_LEN;
+/// `lockdown` carries no amount.
+pub const LOCKDOWN_DATA_LEN: usize = 8 + 8 + WOTS_KEY_LEN + WOTS_SIG_LEN;
+/// Serialised `Vault`, including its discriminator. `mode` is one byte.
+pub const VAULT_ACCOUNT_LEN: usize = 8 + WOTS_KEY_LEN + 8 + 1 + 32 + 32 + 8 + 8 + 8 + 1;
+
+/// How a vault may be spent. Encoded as the declaration index — see the
+/// `v0_vault_mode_encoding_is_pinned` test in the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultMode {
+    Hybrid,
+    PqOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vault {
+    pub current_key: [u8; WOTS_KEY_LEN],
+    pub seq: u64,
+    pub mode: VaultMode,
+    pub owner_ed25519: [u8; 32],
+    pub feed: [u8; 32],
+    pub daily_limit_usd_e6: u64,
+    pub window_day: i64,
+    pub spent_usd_e6: u64,
+    pub bump: u8,
+}
+
+impl Vault {
+    pub fn decode(data: &[u8]) -> Result<Self, DecodeError> {
+        if data.len() != VAULT_ACCOUNT_LEN {
+            return Err(DecodeError::Length { got: data.len() });
+        }
+        let mut r = Reader::new(data);
+        let discriminator = r.take::<8>();
+        if discriminator != VAULT_DISCRIMINATOR {
+            return Err(DecodeError::Discriminator { got: discriminator });
+        }
+        let current_key = r.take::<WOTS_KEY_LEN>();
+        let seq = r.u64();
+        let mode = match r.u8() {
+            0 => VaultMode::Hybrid,
+            1 => VaultMode::PqOnly,
+            // An unknown mode means this client is older than the program.
+            // Refusing beats guessing: treating it as Hybrid could present a
+            // locked-down vault as having a live hot key.
+            other => return Err(DecodeError::UnknownMode { got: other }),
+        };
+        Ok(Self {
+            current_key,
+            seq,
+            mode,
+            owner_ed25519: r.take::<32>(),
+            feed: r.take::<32>(),
+            daily_limit_usd_e6: r.u64(),
+            window_day: r.i64(),
+            spent_usd_e6: r.u64(),
+            bump: r.u8(),
+        })
+    }
+
+    /// Remaining allowance for `now`, mirroring `Vault::remaining_usd_e6`
+    /// on-chain so the CLI and the program agree before a transaction is sent.
+    pub fn remaining_usd_e6(&self, now: i64) -> u64 {
+        if now.div_euclid(86_400) != self.window_day {
+            self.daily_limit_usd_e6
+        } else {
+            self.daily_limit_usd_e6.saturating_sub(self.spent_usd_e6)
+        }
+    }
+}
+
+pub fn encode_open_vault(
+    key0: &[u8; WOTS_KEY_LEN],
+    owner_ed25519: &[u8; 32],
+    daily_limit_usd_e6: u64,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + WOTS_KEY_LEN + 32 + 8);
+    out.extend_from_slice(&OPEN_VAULT_DISCRIMINATOR);
+    out.extend_from_slice(key0);
+    out.extend_from_slice(owner_ed25519);
+    out.extend_from_slice(&daily_limit_usd_e6.to_le_bytes());
+    out
+}
+
+pub fn encode_deposit(amount: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend_from_slice(&DEPOSIT_DISCRIMINATOR);
+    out.extend_from_slice(&amount.to_le_bytes());
+    out
+}
+
+pub fn encode_withdraw_pq(
+    seq: u64,
+    amount: u64,
+    next_key: &[u8; WOTS_KEY_LEN],
+    signature: &[u8; WOTS_SIG_LEN],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(WITHDRAW_PQ_DATA_LEN);
+    out.extend_from_slice(&WITHDRAW_PQ_DISCRIMINATOR);
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(&amount.to_le_bytes());
+    out.extend_from_slice(next_key);
+    out.extend_from_slice(signature);
+    debug_assert_eq!(out.len(), WITHDRAW_PQ_DATA_LEN);
+    out
+}
+
+pub fn encode_withdraw_ed25519(amount: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16);
+    out.extend_from_slice(&WITHDRAW_ED25519_DISCRIMINATOR);
+    out.extend_from_slice(&amount.to_le_bytes());
+    out
+}
+
+pub fn encode_lockdown(
+    seq: u64,
+    next_key: &[u8; WOTS_KEY_LEN],
+    signature: &[u8; WOTS_SIG_LEN],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(LOCKDOWN_DATA_LEN);
+    out.extend_from_slice(&LOCKDOWN_DISCRIMINATOR);
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(next_key);
+    out.extend_from_slice(signature);
+    debug_assert_eq!(out.len(), LOCKDOWN_DATA_LEN);
     out
 }
 
@@ -269,5 +412,109 @@ mod tests {
             Feed::decode(&wrong),
             Err(DecodeError::Discriminator { got: expected })
         );
+    }
+}
+
+#[cfg(test)]
+mod vault_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn anchor_discriminator(preimage: &str) -> [u8; 8] {
+        let digest = Sha256::digest(preimage.as_bytes());
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&digest[..8]);
+        out
+    }
+
+    #[test]
+    fn p6_every_vault_discriminator_matches_anchors_rule() {
+        // Same reasoning as p1: a rename in the program must fail here rather
+        // than produce a transaction the chain rejects as unknown.
+        for (name, expected) in [
+            ("global:open_vault", OPEN_VAULT_DISCRIMINATOR),
+            ("global:deposit", DEPOSIT_DISCRIMINATOR),
+            ("global:withdraw_pq", WITHDRAW_PQ_DISCRIMINATOR),
+            ("global:withdraw_ed25519", WITHDRAW_ED25519_DISCRIMINATOR),
+            ("global:lockdown", LOCKDOWN_DISCRIMINATOR),
+            ("account:Vault", VAULT_DISCRIMINATOR),
+        ] {
+            assert_eq!(anchor_discriminator(name), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn p7_vault_instruction_sizes_match_the_measured_transactions() {
+        // V10 measured withdraw_pq at 914 bytes of data and lockdown at 906.
+        assert_eq!(WITHDRAW_PQ_DATA_LEN, 914);
+        assert_eq!(LOCKDOWN_DATA_LEN, 906);
+        assert_eq!(
+            encode_withdraw_pq(3, 1_000, &[0xAB; WOTS_KEY_LEN], &[0xCD; WOTS_SIG_LEN]).len(),
+            914
+        );
+        assert_eq!(
+            encode_lockdown(3, &[0xAB; WOTS_KEY_LEN], &[0xCD; WOTS_SIG_LEN]).len(),
+            906
+        );
+        // lockdown has no amount, which is the 8-byte difference.
+        assert_eq!(WITHDRAW_PQ_DATA_LEN - LOCKDOWN_DATA_LEN, 8);
+    }
+
+    fn sample_vault_bytes(mode: u8) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(&VAULT_DISCRIMINATOR);
+        v.extend_from_slice(&[0x33; WOTS_KEY_LEN]); // current_key
+        v.extend_from_slice(&4u64.to_le_bytes()); // seq
+        v.push(mode);
+        v.extend_from_slice(&[0x44; 32]); // owner
+        v.extend_from_slice(&[0x55; 32]); // feed
+        v.extend_from_slice(&100_000_000u64.to_le_bytes()); // daily limit
+        v.extend_from_slice(&20_000i64.to_le_bytes()); // window_day
+        v.extend_from_slice(&30_000_000u64.to_le_bytes()); // spent
+        v.push(253); // bump
+        v
+    }
+
+    #[test]
+    fn p8_vault_decodes_every_field_in_order() {
+        assert_eq!(VAULT_ACCOUNT_LEN, 147);
+        let v = Vault::decode(&sample_vault_bytes(0)).unwrap();
+        assert_eq!(v.current_key, [0x33; WOTS_KEY_LEN]);
+        assert_eq!(v.seq, 4);
+        assert_eq!(v.mode, VaultMode::Hybrid);
+        assert_eq!(v.owner_ed25519, [0x44; 32]);
+        assert_eq!(v.feed, [0x55; 32]);
+        assert_eq!(v.daily_limit_usd_e6, 100_000_000);
+        assert_eq!(v.window_day, 20_000);
+        assert_eq!(v.spent_usd_e6, 30_000_000);
+        assert_eq!(v.bump, 253);
+        assert_eq!(
+            Vault::decode(&sample_vault_bytes(1)).unwrap().mode,
+            VaultMode::PqOnly
+        );
+    }
+
+    #[test]
+    fn p9_an_unknown_mode_is_refused_rather_than_assumed_hybrid() {
+        // Defaulting to Hybrid would present a locked-down vault as having a
+        // live hot key, which is the one wrong answer here.
+        assert_eq!(
+            Vault::decode(&sample_vault_bytes(2)),
+            Err(DecodeError::UnknownMode { got: 2 })
+        );
+    }
+
+    #[test]
+    fn p10_remaining_allowance_matches_the_on_chain_rule() {
+        let v = Vault::decode(&sample_vault_bytes(0)).unwrap();
+        let same_day = 20_000 * 86_400;
+        // $100 limit, $30 spent -> $70 left.
+        assert_eq!(v.remaining_usd_e6(same_day), 70_000_000);
+        // A new day restores the whole allowance without a write.
+        assert_eq!(v.remaining_usd_e6(same_day + 86_400), 100_000_000);
+        // And it never goes negative if spending somehow exceeded the limit.
+        let mut over = v.clone();
+        over.spent_usd_e6 = u64::MAX;
+        assert_eq!(over.remaining_usd_e6(same_day), 0);
     }
 }
