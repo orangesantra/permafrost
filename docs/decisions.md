@@ -1,0 +1,206 @@
+# Decision record
+
+Measured decisions from Day 1 (2026-12-09). Each one replaces an assumption in
+`plan.md`. Numbers come from executed code, not estimates — see
+`docs/measurements.md` for how they were produced.
+
+---
+
+## D1 — Winternitz crate: `solana-winternitz` 0.3.0, not `winterwallet-core`
+
+`plan.md` §5.1 preferred `winterwallet-core` and listed `solana-winternitz` as a
+fallback "by Dean Little". Both attributions were wrong, and the ranking was
+backwards.
+
+| | `winterwallet-core` 0.1.0 | **`solana-winternitz` 0.3.0** |
+|---|---|---|
+| Downloads | 197 | ~6,000 |
+| Repository | none published | `blueshift-gg/solana-winternitz` |
+| Author | — | L0STE |
+| Licence | MIT | MIT |
+| Scheme | SHA-256 chains | **DKKW25 target-sum, Keccak-256** |
+
+`solana-winternitz` is maintained, has a published repo and CI, and implements a
+2025 construction ([DKKW25](https://eprint.iacr.org/2025/055)) that is
+materially cheaper on-chain. It is explicitly built around the `sol_keccak256`
+syscall. Its README states it is unaudited; so is the alternative.
+
+**Chosen: `solana-winternitz` 0.3.0.** Do not use 0.1.x — the crate's own README
+says those releases are a different, checksum-less scheme that "must not be used".
+
+## D2 — Winternitz parameters are fixed, so `plan.md`'s `N` tuning does not exist
+
+`plan.md` §5.1 planned to tune a parameter `N` (16–32) to trade signature size
+against security, starting at `N = 24`. The crate exposes no such parameter:
+
+| Constant | Value |
+|---|---|
+| Signature | **849 bytes** (21-byte salt + 36 chains × 23 bytes) |
+| Verifying key | **41 bytes** (23-byte leaf + 18-byte parameter) |
+| Digest consumed | 32 bytes, caller-supplied |
+
+The §6.4 fallback "lower N to 22 or 20" is therefore **not available**. If a
+transaction does not fit, the levers are account count and payload fields, not `N`.
+
+## D3 — The verifying key is 41 bytes, so there is no 32-byte "root"
+
+`plan.md` §5.3 and §6.1 model the public key as a 832-byte key merkleised to a
+32-byte `root`, with `next_root: [u8;32]` in every signed message. The crate's
+public key *is* 41 bytes; there is no merkleisation step and no root.
+
+Every occurrence of `next_root`/`current_root` becomes `next_key`/`current_key`
+at **41 bytes**, costing 9 extra bytes per signed message. Accounted for in D5.
+
+## D4 — Compute units are a non-issue; transaction size is the binding constraint
+
+`plan.md` §6.4 estimated 0.4–0.9M CU and feared the 1.4M ceiling, listing
+Pinocchio and instruction-splitting as fallbacks.
+
+Measured: **34,319 CU** for one verification — about 2.5% of a single
+instruction's default 200,000 CU budget. The §13 risk "Compute > 1.4M CU" is
+closed, and the Pinocchio fallback is unnecessary for CU reasons.
+
+The real constraint is Solana's **1,232-byte transaction packet limit**.
+
+## D5 — Every PQ-signed instruction has a hard account budget
+
+Measured wire sizes of real signed transactions (see `docs/measurements.md`):
+
+| Instruction | Data | Accounts | Tx size | Headroom |
+|---|---|---|---|---|
+| `update_price` | 942 B | 1 | 1,185 B | 47 B |
+| `update_price` | 942 B | 2 | 1,218 B | 14 B |
+| `update_price` | 942 B | 3 | — | **over** |
+| `withdraw_pq` | 947 B | 2 | 1,223 B | **9 B** |
+| `withdraw_pq` | 947 B | 3 | — | **over** |
+| `lockdown` | 907 B | 1 | 1,150 B | 82 B |
+
+Each additional account key costs 33 bytes. Consequences:
+
+- `update_price` takes **only the feed account**. The clock is read with
+  `Clock::get()` (a syscall) so no sysvar account is needed.
+- `withdraw_pq` takes **exactly vault + destination**. It cannot also take
+  `system_program`, which is only survivable because the program owns the vault
+  PDA and debits its lamports directly rather than via CPI. `plan.md` §6.2 noted
+  this as an aside; it is now load-bearing.
+- If headroom is ever needed, the fix is **v0 transactions with an address
+  lookup table** (≈1 byte per account key instead of 33), not a smaller `N`.
+
+## D6 — `solana-xmss` cannot be used on-chain here
+
+The 256-signatures-per-key alternative (`solana-xmss`, 1,037-byte signature) is
+attractive because it removes per-update key rotation. Measured: `update_price`
+via XMSS is **1,332 bytes — 100 bytes over the limit.**
+
+So `plan.md` §15's roadmap item "XMSS/Merkle-tree keys" is a real, published
+crate, but it needs lookup tables or a buffer-PDA split first. WOTS with
+per-update rotation is now a *measured* choice.
+
+## D7 — Toolchain: Anchor 1.2.2, not 0.31.1
+
+`plan.md` §4.1 assumed Anchor via `avm` at the then-installed 0.31.1. That
+combination **cannot build this project**:
+
+- `anchor build` on 0.31.1 pins platform-tools **v1.51 (rustc 1.84.1 / cargo 1.84.0)**.
+- `solana-winternitz` is **edition 2024** with `rust-version = 1.89`.
+- Result: `feature 'edition2024' is required ... not stabilized in this version of Cargo`.
+- There is no older crate release to retreat to: 0.2.0 is also edition 2024, and
+  0.1.x is unsafe.
+
+**Anchor 1.2.2** manages platform-tools **v2.3.3**, targets **SBPF v3**, builds
+`solana-winternitz` cleanly, generates the IDL, and ships **LiteSVM as an
+in-crate dev-dependency** with `cargo test` as the default test runner — which
+is exactly the Rust-test approach `plan.md` §9 wanted.
+
+The host toolchain is pinned by `rust-toolchain.toml` to **1.89.0** (Anchor's
+choice, for LiteSVM compatibility). Building the LiteSVM harness standalone
+against litesvm 0.18.3 instead requires host rustc ≥ 1.97.
+
+## D8 — Keccak-256 everywhere, via `solana-keccak-hasher`
+
+`plan.md` §6.1 used `sha256` for PDA seeds and publisher ids. Since the
+signature scheme is Keccak-based, the project uses **Keccak-256 throughout** so
+there is one hash family to reason about.
+
+`solana-keccak-hasher` 3.1.0 resolves to the `sol_keccak256` syscall on-chain
+and to `sha3` off-chain from the same call site, so the program, the publisher
+and the browser produce identical digests by construction. The off-chain `sha3`
+dependency is target-gated and never enters the on-chain build.
+
+## D9 — Signing is seed-derived through `hazmat`, not the file-backed signer
+
+The crate's recommended `SigningKey` is backed by a `once.key` file with a lock
+and its own replay record. That does not fit two of our three signers (a browser
+wallet, and a publisher whose key position must be dictated by on-chain `seq`).
+
+`hazmat::SecretKey::generate(fill)` and `from_secrets(secrets, parameter)` take
+caller-supplied bytes, which lets us keep `plan.md` §5.2 exactly as designed:
+**the on-chain `seq` is the key position**, and the key for a position is derived
+from a seed plus that position, so no local counter can drift.
+
+`hazmat` enforces no usage state — that is explicitly the caller's job. So
+§5.2's write-ahead/rebroadcast discipline is mandatory, not optional, and the
+crate's own warning applies: *never* re-sign a different message at a spent
+position.
+
+## D10 — Three dependency pins are load-bearing
+
+The `anchor-lang` 1.2.2 + LiteSVM 0.15 graph is built on **wincode 0.5.x**.
+Three crates moved to wincode 0.6.x in later releases:
+
+| Crate | Pin | First bad version | Why it drifts |
+|---|---|---|---|
+| `solana-address` | **2.6.1** | 2.7.0 | bumped to `wincode ^0.6` |
+| `solana-instruction` | **3.4.0** | 3.5.1 | pulls `solana-instruction-v4` → `solana-pubkey ^4.3` |
+| `solana-pubkey` | **4.2.0** | 4.3.0 | requires `solana-address ^2.8` |
+
+When any one drifts, `solana-system-interface` receives an `Address` whose
+wincode trait impls come from the other version. The on-chain `.so` still builds
+— only the **IDL build** fails, with ~28 repetitions of
+`the trait bound 'Address: SchemaRead<'de, __WincodeConfig>' is not satisfied`.
+The error names neither the duplicate crate nor the cause, and it arrives after
+a full compile.
+
+They drift from something as ordinary as adding `solana-hash = "4"` as a
+dev-dependency, or a bare `cargo update`.
+
+Guard: `./scripts/check-pins.sh`, which also asserts that
+`solana-bls-signatures` is the only crate left on wincode 0.6.x (it is isolated
+and does not exchange `Address` with `solana-system-interface`).
+
+## D11 — Build the repo on the Linux filesystem, not /mnt/*
+
+A full build from `/mnt/d` measured **23m23s wall-clock for 3m28s of CPU** —
+about 85% of the time waiting on WSL's `drvfs` translation layer. Over a
+four-day build with two people and frequent full rebuilds (every dependency
+change invalidates the graph), this is the single largest avoidable cost in the
+project.
+
+`./scripts/move-to-linux-fs.sh` copies the repo to `~/permafrost`, excluding
+build artifacts, and leaves the original untouched.
+
+## D12 — The program ID is `D1vxy…`, and its keypair is not in the repo
+
+Day 1 left two program IDs in play. `declare_id!`, `Anchor.toml` and
+`.env.example` all named `2aGt83rSnzb1BwuGYBBMFg45pm3r9j4CBTQre2kbpQ3L`,
+recovered from `Anchor.toml` after a shell redirect truncated `lib.rs`. But the
+only keypair on disk, `target/deploy/permafrost-keypair.json`, is
+`D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD` — Anchor regenerates that file
+whenever it is missing, and the original private key for `2aGt83…` was gone.
+
+Nothing had been deployed, so the fix was to adopt the ID we hold the key for.
+All four references now say `D1vxy…`.
+
+Two operational consequences:
+
+1. **A mismatch between `declare_id!` and the deployed address is not a build
+   error.** The program compiles, deploys, and then fails every instruction at
+   runtime with `DeclaredProgramIdMismatch`. Always confirm
+   `solana-keygen pubkey target/deploy/permafrost-keypair.json` equals
+   `declare_id!` before deploying.
+2. **`target/` is gitignored, so the program keypair is not version-controlled
+   — and `cargo clean` deletes it.** Losing it means the deployed program can
+   never be upgraded; only redeployed at a new address, orphaning every feed and
+   vault PDA. A copy now lives at `keys/program-permafrost.json`, which `cargo
+   clean` does not touch. `keys/` is also gitignored, so **that file must be
+   backed up off this machine.**

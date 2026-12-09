@@ -1,0 +1,123 @@
+# Measurements
+
+All figures produced by executed code on 2026-12-09. Reproduce with the commands
+shown. Update this file whenever the program changes.
+
+## Environment
+
+| Component | Version |
+|---|---|
+| Anchor | 1.2.2 (`avm use 1.2.2`) |
+| platform-tools | v2.3.3 (Anchor-managed) |
+| Target | `sbpfv3-solana-solana` |
+| Host rustc | 1.89.0 (pinned by `rust-toolchain.toml`) |
+| Agave CLI | 3.0.13 |
+| `solana-winternitz` | 0.3.0 |
+| LiteSVM | 0.15.0 (in-crate dev-dependency) |
+
+## Winternitz primitive sizes
+
+| Quantity | Bytes |
+|---|---|
+| Signature | 849 |
+| Verifying key | 41 |
+| Digest consumed | 32 |
+
+Derived from the crate's constants: `SALT_LEN = 21`, `ELEMENT_LEN = 23`,
+36 chains, `PARAMETER_LEN = 18`.
+
+## Compute units
+
+Measured with a minimal framework-free program so the figure is the verification
+itself, not Anchor overhead. Two instruction tags were compared and subtracted.
+
+### Isolated (framework-free spike)
+
+| Measurement | CU |
+|---|---|
+| Parse instruction data only (baseline) | 65 |
+| Parse + one verification | 34,384 |
+| **Verification alone (delta)** | **34,319** |
+| Including a `SetComputeUnitLimit` instruction | 34,534 |
+
+### Real Anchor program (`update_price`, test F8)
+
+| Measurement | CU |
+|---|---|
+| Reject before verifying (e.g. `FuturePrice`) | 3,504 |
+| **Full `update_price`, signature verified** | **37,816** |
+
+These decompose consistently: 34,319 (verification) + ~3,497 (Anchor framing,
+account checks, Keccak digest of the 181-byte canonical message) = 37,816. The
+isolated spike and the shipping program agree, so the Anchor overhead is about
+3.5k CU and the verification dominates.
+
+Context: one instruction's default budget is 200,000 CU and a transaction's
+ceiling is 1,400,000 CU. The crate's README quotes ~34,800 on SBPF v3.
+
+`plan.md` §6.4 estimated 0.4–0.9M CU. The estimate was high by roughly 20×
+because it assumed SHA-256 chains over every message byte rather than the
+DKKW25 target-sum construction.
+
+## Transaction wire sizes
+
+Real signed transactions, serialised and measured. Limit is **1,232 bytes**.
+Each row includes a `SetComputeUnitLimit` instruction and one Ed25519 fee-payer
+signature. Each extra account key costs **33 bytes**.
+
+| Instruction | Data | Accounts | Tx size | Headroom | |
+|---|---|---|---|---|---|
+| `update_price` **(measured, test F8)** | **942 B** | 1 (feed) | **1,145 B** | **87 B** | fits |
+| `update_price` + ComputeBudget ix | 942 B | 1 (feed) | 1,185 B | 47 B | fits |
+| `update_price` | 942 B | 2 | 1,218 B | 14 B | fits |
+| `update_price` | 942 B | 3 | 1,251 B | −19 B | **over** |
+| `withdraw_pq` | 947 B | 2 (vault + destination) | 1,223 B | 9 B | fits |
+| `withdraw_pq` | 947 B | 3 | 1,256 B | −24 B | **over** |
+| `lockdown` | 907 B | 1 (vault) | 1,150 B | 82 B | fits |
+| `update_price` via `solana-xmss` | 1,089 B | 1 | 1,332 B | −100 B | **over** |
+
+Instruction data breakdown for `update_price` (942 B):
+8 discriminator + 8 seq + 8 price + 4 expo + 8 liquidity + 8 source_ts
++ 8 publish_ts + 41 next_key + 849 signature.
+
+### Reproduce
+
+```sh
+# Program build + F1-F4 and F8 tests, including the size assertion
+anchor build && cargo test -p permafrost --test test_feed -- --nocapture
+```
+
+## Pending measurements
+
+- [x] `update_price` CU under Anchor — **37,816 CU**, F8 passing
+- [ ] `withdraw_pq` and `lockdown` CU — V10
+- [ ] End-to-end publish latency (CoinGecko fetch → confirmed) — §7.2 step 10
+- [ ] WASM signing time in the browser
+
+## Test status
+
+`cargo test -p permafrost --test test_feed` — 5 passed, 0 failed.
+
+| Test | Proves |
+|---|---|
+| F1 | Two consecutive updates apply and the key rotates each time |
+| F2 | A price the publisher never signed is refused (`InvalidSignature`) |
+| F3 | A landed update cannot be replayed (`InvalidSeq`) |
+| F4 | A spent key cannot authorise the next position (`InvalidSignature`) |
+| F8 | Transaction fits the 1,232-byte packet; CU recorded |
+
+`pq-core` — **21 passing**: 15 unit, 5 signing integration, 1 doctest.
+
+| Test group | Proves |
+|---|---|
+| `u2_*` (9) | Decimal price parsing, incl. real 45-digit CoinGecko strings |
+| `k1`-`k6` | Key material is deterministic, and domain-separated by feed and position |
+| `s1`-`s5` | Derived material signs and verifies; signing is byte-identical on retry; positions are isolated |
+
+### A note on negative tests
+
+F2/F3/F4 assert the *specific* Anchor error, not merely that the transaction
+failed. An earlier revision asserted only `is_err()` and f2 "passed" while
+actually failing on `FuturePrice` — it would have kept passing with signature
+verification entirely broken. Negative tests in this repo must name the error
+they expect.

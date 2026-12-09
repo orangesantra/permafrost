@@ -1,0 +1,22 @@
+skip_local_validator = true
+
+[toolchain]
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+permafrost = "D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD"
+
+[programs.devnet]
+permafrost = "D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD"
+
+[provider]
+cluster = "devnet"
+wallet = "keys/relayer.json"
+
+[scripts]
+test = "cargo test"
+
+[hooks]

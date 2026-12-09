@@ -1,0 +1,100 @@
+# Permafrost — instructions for Claude
+
+Quantum-safe price oracle (CoinGecko → Winternitz + ML-DSA signed feeds) and a
+hybrid migration vault on Solana devnet.
+
+**Read `docs/decisions.md` before `plan.md`.** `plan.md` is the design intent,
+but nine of its technical assumptions were disproved by measurement on Day 1.
+`docs/decisions.md` records what replaced them and why. Where the two conflict,
+`docs/decisions.md` wins.
+
+## Non-negotiable rules
+
+1. **All signed byte layouts live only in `crates/pq-core`.** The program, the
+   publisher and the browser (via WASM) all build messages through it. Never
+   re-implement an encoding anywhere else — a signer/verifier mismatch is
+   unfixable at runtime.
+2. **Winternitz keys are one-time.** Never write code that signs twice at the
+   same position. The on-chain `seq` *is* the key position; there is no local
+   counter. Follow `plan.md` §5.2: write-ahead before broadcast, and on failure
+   rebroadcast the *same* signed payload with a fresh blockhash — never re-sign.
+3. **Never route a signed price through `f64`.** Use
+   `pq_core::parse_decimal_price` on the decimal string.
+4. **Respect the account budget.** `update_price` takes only the feed account;
+   `withdraw_pq` takes exactly vault + destination. Each extra account key costs
+   33 bytes and there are 47 and 9 bytes of slack respectively. Adding an
+   account will silently break the instruction at runtime, not at compile time.
+   If you need room, use a v0 transaction with an address lookup table.
+5. **Every new instruction needs LiteSVM tests**: happy path, plus one test per
+   error, plus a transaction-size assertion against 1,232 bytes.
+6. **Checked math only** (`u128` for USD/lamport arithmetic). `overflow-checks`
+   is on in release; do not turn it off.
+7. **Never read or print `.env` or `keys/`.** Config comes from env vars.
+8. Keccak-256 is the project hash, via `solana-keccak-hasher`. Do not introduce
+   SHA-256.
+
+## Toolchain
+
+Anchor **1.2.2** (`avm use 1.2.2`), platform-tools v2.3.3, SBPF v3, host rustc
+pinned to 1.89.0 by `rust-toolchain.toml`. **Anchor 0.31.x cannot build this
+project** — it pins rustc 1.84 and `solana-winternitz` is edition 2024.
+
+Build the program with `anchor build`, never a bare `cargo build-sbf`. The
+latter resolves to the cargo bundled with whichever platform-tools is first on
+`PATH` (1.84.0 here) and fails with *"requires the Cargo feature called
+`edition2024`"* — while leaving the previous `permafrost.so` in place, so a
+hash check on the artifact looks like "nothing changed" rather than "no build
+happened".
+
+## Commands
+
+```sh
+anchor build                                    # build program + IDL
+cargo test -p pq-core                           # layout and price-parser tests
+cargo test -p permafrost --test test_feed -- --nocapture   # feed tests + measurements
+cargo fmt && cargo clippy -- -D warnings
+```
+
+Run before finishing any task: `cargo fmt && cargo clippy -- -D warnings && cargo test && anchor build`.
+
+## Deploying
+
+Program ID is `D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD`, devnet.
+
+Before any deploy, assert the keypair matches the compiled-in ID:
+
+```sh
+test "$(solana-keygen pubkey target/deploy/permafrost-keypair.json)" \
+  = "$(grep -oP 'declare_id!\("\K[^"]+' programs/permafrost/src/lib.rs)"
+```
+
+A mismatch is **not** a build error — it compiles, deploys, then fails every
+instruction at runtime with `DeclaredProgramIdMismatch`. The upgrade keypair is
+backed up at `keys/program-permafrost.json` because `cargo clean` deletes
+`target/deploy/`; see `docs/decisions.md` D12.
+
+## Adding a dependency
+
+The root `Cargo.lock` pins a graph that anchor-lang 1.2.2 and LiteSVM 0.15 both
+accept, built on **wincode 0.5.x**. Three crates moved to wincode 0.6.x in later
+releases and must stay pinned:
+
+| Crate | Pin | Drifts to |
+|---|---|---|
+| `solana-address` | **2.6.1** | 2.7.0+ (wincode ^0.6) |
+| `solana-instruction` | **3.4.0** | 3.5.1 (pulls `solana-instruction-v4`) |
+| `solana-pubkey` | **4.2.0** | 4.4.0 (needs address ^2.8) |
+
+If any drifts up, `solana-system-interface` gets an `Address` whose wincode
+traits come from the other version and the **IDL build** fails with ~28
+`trait bound 'Address: SchemaRead' is not satisfied` errors — after a full
+compile, so the feedback is slow and the message does not name the cause.
+
+**Do not run a bare `cargo update`.** Run `./scripts/check-pins.sh` before
+trusting a build. Add only dependencies you actually use, and prefer enabling a
+*feature* on a crate already in the graph over introducing a new version.
+
+## Review these yourself
+
+Signer checks, PDA seeds and bumps, lamport arithmetic, and anything touching
+key positions. That is where the real risk is.

@@ -1,0 +1,22 @@
+[package]
+name = "pq-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Canonical signed byte layouts for Permafrost. The single source of truth for every signed message."
+license = "MIT"
+
+[dependencies]
+# keccak via sol_keccak256 syscall on SBF, sha3 off-chain: one digest definition everywhere.
+solana-keccak-hasher = { version = "3.1", features = ["sha3"] }
+# Size constants come from the signature crate itself rather than being copied,
+# so a crate upgrade that changes them breaks the build instead of the signing.
+solana-winternitz = "0.3.0"
+
+[dev-dependencies]
+# The `sign` feature is host-only; this combination is already in the lockfile
+# via the program's dev-dependencies, so it adds no new resolution.
+solana-winternitz = { version = "0.3.0", features = ["sign"] }
+
+[features]
+default = []

@@ -1,0 +1,219 @@
+//! Canonical signed byte layouts for Permafrost.
+//!
+//! # Why this crate exists
+//!
+//! Every byte that is covered by a signature is defined here and **only** here.
+//! The on-chain program, the oracle publisher and the browser (through WASM) all
+//! build their messages with these functions, so the signer and the verifier
+//! cannot disagree about the layout.
+//!
+//! # Digest
+//!
+//! `solana-winternitz` verifies a caller-supplied 32-byte digest. We use
+//! Keccak-256 over the canonical bytes, matching the hash family the signature
+//! scheme itself uses. `solana-keccak-hasher` resolves to the `sol_keccak256`
+//! syscall on-chain and to `sha3` off-chain, so the digest is identical in both.
+#![no_std]
+#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod kdf;
+pub mod price;
+
+pub use kdf::{derive_salt, derive_wots_material, WotsMaterial, SEED_LEN};
+pub use price::{parse_decimal_price, PriceParseError};
+
+/// Length of a `solana-winternitz` verifying key (41 bytes).
+pub const WOTS_KEY_LEN: usize = solana_winternitz::PUBLIC_KEY_LEN;
+/// Length of a `solana-winternitz` signature (849 bytes).
+pub const WOTS_SIG_LEN: usize = solana_winternitz::SIGNATURE_LEN;
+/// Digest length consumed by `solana-winternitz` verification (32 bytes).
+pub const DIGEST_LEN: usize = solana_winternitz::MESSAGE_LEN;
+
+// These are the sizes every signed layout and the on-chain account are built
+// from. If a crate upgrade changes any of them, fail here at compile time
+// rather than silently producing messages the verifier cannot parse.
+const _: () = {
+    assert!(WOTS_KEY_LEN == 41);
+    assert!(WOTS_SIG_LEN == 849);
+    assert!(DIGEST_LEN == 32);
+};
+
+/// Domain tag for price updates, zero-padded to 32 bytes.
+pub const DOMAIN_PRICE: &[u8] = b"PERMAFROST:PRICE:v1";
+/// Domain tag for vault actions, zero-padded to 32 bytes.
+pub const DOMAIN_VAULT: &[u8] = b"PERMAFROST:VAULT:v1";
+
+/// Oldest a feed may be and still authorise a hot-path withdrawal.
+pub const MAX_STALENESS_SECS: i64 = 180;
+/// How far ahead of the on-chain clock a publisher timestamp may be.
+pub const MAX_FUTURE_SKEW_SECS: i64 = 30;
+/// Inclusive bounds on the price exponent.
+pub const EXPO_MIN: i32 = -18;
+/// Inclusive bounds on the price exponent.
+pub const EXPO_MAX: i32 = 0;
+
+/// Vault action discriminants. These are covered by the signature, so a
+/// signature for one action can never be replayed as another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum VaultActionKind {
+    /// Move lamports out of the vault to a destination.
+    WithdrawSol = 0,
+    /// Flip the vault to PQ-only. One-way.
+    Lockdown = 1,
+    /// Replace the Ed25519 hot key.
+    RotateOwner = 2,
+}
+
+impl VaultActionKind {
+    /// Decode a wire discriminant.
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::WithdrawSol),
+            1 => Some(Self::Lockdown),
+            2 => Some(Self::RotateOwner),
+            _ => None,
+        }
+    }
+}
+
+const fn padded_tag(tag: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let mut i = 0;
+    while i < tag.len() {
+        out[i] = tag[i];
+        i += 1;
+    }
+    out
+}
+
+/// Byte length of the canonical price-update message.
+pub const PRICE_MSG_LEN: usize = 32 + 32 + 32 + 8 + 8 + 4 + 8 + 8 + 8 + WOTS_KEY_LEN;
+/// Byte length of the canonical vault-action message.
+pub const VAULT_MSG_LEN: usize = 32 + 32 + 32 + 8 + 1 + 8 + 32 + WOTS_KEY_LEN;
+
+/// Fields of a price update that are covered by the signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PriceUpdate<'a> {
+    /// Address of the program that will verify this message.
+    pub program_id: &'a [u8; 32],
+    /// Address of the feed account being updated.
+    pub feed: &'a [u8; 32],
+    /// Key position. Equals the feed's on-chain `seq`.
+    pub seq: u64,
+    /// Price mantissa.
+    pub price: i64,
+    /// Base-10 exponent applied to `price`.
+    pub expo: i32,
+    /// Pool liquidity in whole USD, or 0 when not applicable.
+    pub liquidity_usd: u64,
+    /// CoinGecko's `last_updated_at`.
+    pub source_ts: i64,
+    /// Publisher clock at signing time.
+    pub publish_ts: i64,
+    /// Verifying key for position `seq + 1`.
+    pub next_key: &'a [u8; WOTS_KEY_LEN],
+}
+
+/// Fields of a vault action that are covered by the signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VaultAction<'a> {
+    /// Address of the program that will verify this message.
+    pub program_id: &'a [u8; 32],
+    /// Address of the vault account.
+    pub vault: &'a [u8; 32],
+    /// Key position. Equals the vault's on-chain `seq`.
+    pub seq: u64,
+    /// Which action is authorised.
+    pub action: VaultActionKind,
+    /// Lamports to move, or 0 when not applicable.
+    pub amount: u64,
+    /// Destination address, or all zeros when not applicable.
+    pub destination: &'a [u8; 32],
+    /// Verifying key for position `seq + 1`.
+    pub next_key: &'a [u8; WOTS_KEY_LEN],
+}
+
+/// Append-only cursor so field order is written exactly once per layout.
+struct Writer<const N: usize> {
+    buf: [u8; N],
+    at: usize,
+}
+
+impl<const N: usize> Writer<N> {
+    const fn new() -> Self {
+        Self {
+            buf: [0u8; N],
+            at: 0,
+        }
+    }
+    fn put(&mut self, bytes: &[u8]) {
+        self.buf[self.at..self.at + bytes.len()].copy_from_slice(bytes);
+        self.at += bytes.len();
+    }
+    fn finish(self) -> [u8; N] {
+        debug_assert!(self.at == N, "canonical layout length mismatch");
+        self.buf
+    }
+}
+
+impl PriceUpdate<'_> {
+    /// Canonical signed bytes. Little-endian, fixed width, no padding between fields.
+    pub fn canonical_bytes(&self) -> [u8; PRICE_MSG_LEN] {
+        let mut w = Writer::<PRICE_MSG_LEN>::new();
+        w.put(&padded_tag(DOMAIN_PRICE));
+        w.put(self.program_id);
+        w.put(self.feed);
+        w.put(&self.seq.to_le_bytes());
+        w.put(&self.price.to_le_bytes());
+        w.put(&self.expo.to_le_bytes());
+        w.put(&self.liquidity_usd.to_le_bytes());
+        w.put(&self.source_ts.to_le_bytes());
+        w.put(&self.publish_ts.to_le_bytes());
+        w.put(self.next_key);
+        w.finish()
+    }
+
+    /// Keccak-256 of [`Self::canonical_bytes`]. This is what gets signed.
+    pub fn digest(&self) -> [u8; DIGEST_LEN] {
+        solana_keccak_hasher::hash(&self.canonical_bytes()).to_bytes()
+    }
+}
+
+impl VaultAction<'_> {
+    /// Canonical signed bytes. Little-endian, fixed width, no padding between fields.
+    pub fn canonical_bytes(&self) -> [u8; VAULT_MSG_LEN] {
+        let mut w = Writer::<VAULT_MSG_LEN>::new();
+        w.put(&padded_tag(DOMAIN_VAULT));
+        w.put(self.program_id);
+        w.put(self.vault);
+        w.put(&self.seq.to_le_bytes());
+        w.put(&[self.action as u8]);
+        w.put(&self.amount.to_le_bytes());
+        w.put(self.destination);
+        w.put(self.next_key);
+        w.finish()
+    }
+
+    /// Keccak-256 of [`Self::canonical_bytes`]. This is what gets signed.
+    pub fn digest(&self) -> [u8; DIGEST_LEN] {
+        solana_keccak_hasher::hash(&self.canonical_bytes()).to_bytes()
+    }
+}
+
+/// Address derivation for a feed account, hashed into its PDA seed.
+///
+/// `key0` is included deliberately. Without it, anyone could front-run
+/// `init_feed` for a known `(publisher_id, feed_id)` pair and seize the address
+/// with a key they control. Because the first key is part of the address, a
+/// front-runner only ever creates a different, unused account.
+pub fn feed_seed_hash(
+    publisher_id: &[u8; 32],
+    feed_id: &[u8; 32],
+    key0: &[u8; WOTS_KEY_LEN],
+) -> [u8; 32] {
+    solana_keccak_hasher::hashv(&[&publisher_id[..], &feed_id[..], &key0[..]]).to_bytes()
+}

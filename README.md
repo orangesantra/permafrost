@@ -1,0 +1,86 @@
+# Permafrost
+
+A quantum-safe path from price to custody on Solana: a dual-signed CoinGecko
+price oracle whose authorisation is verified on-chain with hash-based
+signatures, and a migration vault where the quantum-vulnerable Ed25519 key is a
+USD-capped hot path.
+
+> **Status: in development** for the Long Tail CoinGecko hackathon on Solana.
+> Devnet only. The cryptography libraries used here are unaudited. Not for
+> production funds.
+
+## Why
+
+Every Solana address *is* an Ed25519 public key, so every wallet's public key is
+exposed from the day it first transacts. Shor's algorithm breaks Ed25519.
+Permafrost addresses the part of that problem a contract actually can:
+
+1. **Oracle** — CoinGecko prices, including long-tail SPL tokens that mainstream
+   oracles don't cover, signed with a Winternitz one-time signature that is
+   verified *on-chain*, plus an ML-DSA (FIPS 204) attestation for off-chain
+   consumers. The signing key rotates on every update.
+2. **Vault** — the Ed25519 hot key can only move a capped USD amount per day,
+   priced by that oracle. The hash-based key is uncapped and can flip the vault
+   to PQ-only at any time.
+3. **Scanner** — paste a wallet, see the USD value currently secured only by
+   Ed25519, then migrate.
+
+## Honest limitations
+
+- Every Solana transaction still needs an Ed25519 **fee payer** signature. Our
+  *authorisation* is quantum-safe; the fee payer is not. An attacker who breaks
+  a relayer's key can spend that relayer's SOL but cannot forge a price or move
+  vault funds, because the signed message binds amount, destination and the next
+  key.
+- Validator consensus uses Ed25519. Out of scope.
+- The Winternitz implementation is **unaudited**, by its own README.
+
+## Measured properties
+
+| Property | Value |
+|---|---|
+| On-chain verification cost | **34,319 CU** (~2.5% of one instruction's budget) |
+| Signature | 849 bytes |
+| Verifying key | 41 bytes |
+| `update_price` transaction | 1,185 / 1,232 bytes |
+| Signatures per key | 1 (key rotates every update) |
+
+Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).
+The engineering decisions behind them: [`docs/decisions.md`](docs/decisions.md).
+
+## Layout
+
+```
+crates/pq-core/        Canonical signed byte layouts. Single source of truth.
+programs/permafrost/   Anchor program: feed + vault, on-chain WOTS verification
+services/              Oracle publisher (CoinGecko → sign → submit)
+app/                   Next.js frontend: scanner, oracle, vault
+docs/                  Decisions, measurements, threat model
+```
+
+## Build
+
+Requires Anchor **1.2.2** (`avm install 1.2.2 && avm use 1.2.2`). Anchor 0.31.x
+cannot build this project — see [`docs/decisions.md`](docs/decisions.md) D7.
+
+```sh
+anchor build
+cargo test -p pq-core
+cargo test -p permafrost --test test_feed -- --nocapture
+```
+
+## Prior art and credits
+
+- [`solana-winternitz`](https://github.com/blueshift-gg/solana-winternitz) by
+  L0STE / Blueshift — the on-chain Winternitz implementation, MIT. Based on
+  [DKKW25](https://eprint.iacr.org/2025/055) and
+  [hash-sig](https://github.com/b-wagn/hash-sig).
+- [`solana-xmss`](https://github.com/blueshift-gg/solana-xmss) — the many-time
+  variant, and the direction of our roadmap.
+- The original Solana Winternitz Vault work that made this idea visible.
+- `@noble/post-quantum` and RustCrypto `ml-dsa` for the ML-DSA attestation path.
+- Price data from the [CoinGecko API](https://www.coingecko.com/en/api).
+
+## Licence
+
+MIT.
