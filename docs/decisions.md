@@ -86,6 +86,27 @@ Each additional account key costs 33 bytes. Consequences:
 - If headroom is ever needed, the fix is **v0 transactions with an address
   lookup table** (≈1 byte per account key instead of 33), not a smaller `N`.
 
+### Correction, 2026-12-09: `withdraw_pq` has 82 bytes of slack, not 9
+
+The 9-byte figure above was an estimate made before the instruction existed.
+Test V10 measures the built transaction:
+
+| | Data | Transaction | Slack | CU |
+|---|---|---|---|---|
+| `update_price` | 942 B | 1,185 / 1,232 | 47 B | 37,818 |
+| `withdraw_pq` | 914 B | **1,150 / 1,232** | **82 B** | 38,404 |
+| `lockdown` | 906 B | 1,109 / 1,232 | 123 B | 37,454 |
+
+`withdraw_pq` is roomier than `update_price` despite carrying an extra account,
+because its arguments are smaller: no price, expo, liquidity or timestamps.
+Subtracting a ComputeBudget instruction (~41 B including its program key)
+leaves about 41 bytes — still one spare account key.
+
+So the planned fallback for this instruction, a `write_sig` buffer PDA followed
+by a second instruction, is not needed. The account list stays at vault +
+destination, and the budget rule in `CLAUDE.md` still holds: one more account
+is possible, two is not.
+
 ## D6 — `solana-xmss` cannot be used on-chain here
 
 The 256-signatures-per-key alternative (`solana-xmss`, 1,037-byte signature) is

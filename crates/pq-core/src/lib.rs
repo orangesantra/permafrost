@@ -247,3 +247,93 @@ pub fn publisher_id(ml_dsa_public_key: &[u8]) -> [u8; 32] {
 pub fn feed_id_from_label(label: &str) -> [u8; 32] {
     solana_keccak_hasher::hashv(&[DOMAIN_FEED_ID, label.as_bytes()]).to_bytes()
 }
+
+/// Vault PDA seed hash: `keccak256(key0 ‖ owner ‖ feed ‖ daily_limit_usd_e6)`.
+///
+/// Every policy field is in the seed, so a front-runner cannot open "your"
+/// vault with a feed they control or a zero limit — they can only create a
+/// different vault at a different address. Same reasoning as
+/// [`feed_seed_hash`], applied to policy rather than to a key.
+pub fn vault_seed_hash(
+    key0: &[u8; WOTS_KEY_LEN],
+    owner_ed25519: &[u8; 32],
+    feed: &[u8; 32],
+    daily_limit_usd_e6: u64,
+) -> [u8; 32] {
+    solana_keccak_hasher::hashv(&[
+        &key0[..],
+        &owner_ed25519[..],
+        &feed[..],
+        &daily_limit_usd_e6.to_le_bytes(),
+    ])
+    .to_bytes()
+}
+
+/// Why a USD conversion failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsdMathError {
+    /// `price` was not positive, or `expo` was out of range.
+    InvalidPrice,
+    /// The intermediate product or the result did not fit.
+    Overflow,
+}
+
+impl core::fmt::Display for UsdMathError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidPrice => "price must be positive with an in-range exponent",
+            Self::Overflow => "USD conversion overflowed",
+        })
+    }
+}
+
+impl core::error::Error for UsdMathError {}
+
+/// USD value of `lamports` at `(price, expo)`, scaled by 1e6, **rounded up**.
+///
+/// `usd_e6 = ceil(lamports × price × 10^(expo+6) / 1e9)`
+///
+/// Rounded up on purpose: this figure is charged against the hot key's daily
+/// allowance, and rounding down would let a stream of tiny withdrawals each
+/// cost zero and drain the vault without ever touching the cap.
+///
+/// All arithmetic is checked `u128`. The widest intermediate is roughly
+/// `6e17 lamports × 1e9 mantissa × 1e6`, about `6e32`, well inside `u128`.
+pub fn usd_e6_for_lamports(lamports: u64, price: i64, expo: i32) -> Result<u64, UsdMathError> {
+    if price <= 0 || !(EXPO_MIN..=EXPO_MAX).contains(&expo) {
+        return Err(UsdMathError::InvalidPrice);
+    }
+    let lamports = u128::from(lamports);
+    let price = u128::try_from(price).map_err(|_| UsdMathError::InvalidPrice)?;
+    let product = lamports.checked_mul(price).ok_or(UsdMathError::Overflow)?;
+
+    // `expo + 6` decides which side of the fraction the power of ten lands on.
+    // `expo` is at most 0 and at least -18, so the shift is within 10^12.
+    let shift = expo + 6;
+    let (numerator, denominator) = if shift >= 0 {
+        let factor = 10u128
+            .checked_pow(shift as u32)
+            .ok_or(UsdMathError::Overflow)?;
+        (
+            product.checked_mul(factor).ok_or(UsdMathError::Overflow)?,
+            1_000_000_000u128,
+        )
+    } else {
+        let factor = 10u128
+            .checked_pow(shift.unsigned_abs())
+            .ok_or(UsdMathError::Overflow)?;
+        (
+            product,
+            factor
+                .checked_mul(1_000_000_000)
+                .ok_or(UsdMathError::Overflow)?,
+        )
+    };
+
+    // Ceiling division without a branch on the remainder.
+    let usd_e6 = numerator
+        .checked_add(denominator - 1)
+        .ok_or(UsdMathError::Overflow)?
+        / denominator;
+    u64::try_from(usd_e6).map_err(|_| UsdMathError::Overflow)
+}

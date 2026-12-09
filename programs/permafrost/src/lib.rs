@@ -61,4 +61,46 @@ pub mod permafrost {
             signature,
         )
     }
+
+    /// Create a vault. All policy is in the PDA seed, so a front-runner cannot
+    /// open this address with a feed they control or a zero allowance.
+    pub fn open_vault(
+        ctx: Context<OpenVault>,
+        key0: [u8; WOTS_KEY_LEN],
+        owner_ed25519: Pubkey,
+        daily_limit_usd_e6: u64,
+    ) -> Result<()> {
+        instructions::open_vault::handle_open_vault(ctx, key0, owner_ed25519, daily_limit_usd_e6)
+    }
+
+    /// Add lamports to a vault.
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        instructions::deposit::handle_deposit(ctx, amount)
+    }
+
+    /// Withdraw on a Winternitz signature. No oracle dependency.
+    pub fn withdraw_pq(
+        ctx: Context<WithdrawPq>,
+        seq: u64,
+        amount: u64,
+        next_key: [u8; WOTS_KEY_LEN],
+        signature: [u8; WOTS_SIG_LEN],
+    ) -> Result<()> {
+        instructions::withdraw_pq::handle_withdraw_pq(ctx, seq, amount, next_key, signature)
+    }
+
+    /// Withdraw with the Ed25519 hot key, inside its USD daily cap.
+    pub fn withdraw_ed25519(ctx: Context<WithdrawEd25519>, amount: u64) -> Result<()> {
+        instructions::withdraw_ed25519::handle_withdraw_ed25519(ctx, amount)
+    }
+
+    /// Move the vault to `PqOnly`. Irreversible.
+    pub fn lockdown(
+        ctx: Context<Lockdown>,
+        seq: u64,
+        next_key: [u8; WOTS_KEY_LEN],
+        signature: [u8; WOTS_SIG_LEN],
+    ) -> Result<()> {
+        instructions::lockdown::handle_lockdown(ctx, seq, next_key, signature)
+    }
 }

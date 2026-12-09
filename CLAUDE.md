@@ -22,7 +22,8 @@ but nine of its technical assumptions were disproved by measurement on Day 1.
    `pq_core::parse_decimal_price` on the decimal string.
 4. **Respect the account budget.** `update_price` takes only the feed account;
    `withdraw_pq` takes exactly vault + destination. Each extra account key costs
-   33 bytes and there are 47 and 9 bytes of slack respectively. Adding an
+   33 bytes and there are 47 and 82 bytes of slack respectively (measured by
+   tests F8 and V10; subtract ~41 for a ComputeBudget instruction). Adding an
    account will silently break the instruction at runtime, not at compile time.
    If you need room, use a v0 transaction with an address lookup table.
 5. **Every new instruction needs LiteSVM tests**: happy path, plus one test per

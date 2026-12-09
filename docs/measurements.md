@@ -99,6 +99,19 @@ This closes the loop that gate G2 opened with synthetic vectors: a real price,
 signed by the real publisher key, verified by the real browser library, bound to
 real on-chain state.
 
+### Vault instructions (test V10, LiteSVM)
+
+| Instruction | Data | Transaction | Slack | CU |
+|---|---|---|---|---|
+| `withdraw_pq` | 914 B | 1,150 / 1,232 | 82 B | 38,404 |
+| `lockdown` | 906 B | 1,109 / 1,232 | 123 B | 37,454 |
+
+`withdraw_pq` is the tightest *instruction* in the program by account count,
+but not by size: it carries no price, exponent, liquidity or timestamps, so it
+is 35 bytes smaller than `update_price` despite the extra account. This
+**corrects the 9-byte estimate** in `docs/decisions.md` D5, which predated the
+instruction. The buffer-PDA fallback planned for it is not needed.
+
 ## Transaction wire sizes
 
 Real signed transactions, serialised and measured. Limit is **1,232 bytes**.
