@@ -49,6 +49,7 @@ Permafrost addresses the part of that problem a contract actually can:
 | Signatures per key | 1 (key rotates every update) |
 | ML-DSA-65 Rust ↔ browser | byte-identical; 13/13 interop checks |
 | Browser WOTS signer | 39 KB wasm, ~9 ms, byte-identical to native |
+| Live on devnet | 5 feeds signed and updated; 37,818 CU per update |
 
 Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).
 The engineering decisions behind them: [`docs/decisions.md`](docs/decisions.md).

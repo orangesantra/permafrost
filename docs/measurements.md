@@ -59,6 +59,46 @@ ceiling is 1,400,000 CU. The crate's README quotes ~34,800 on SBPF v3.
 because it assumed SHA-256 chains over every message byte rather than the
 DKKW25 target-sum construction.
 
+### Live on devnet (first real signed updates, 2026-12-09)
+
+Five feeds created and each updated once from real CoinGecko data. Program
+`D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD`.
+
+| | |
+|---|---|
+| `update_price` CU (program) | **37,818** |
+| `update_price` CU (incl. ComputeBudget ix) | 37,968 of the 60,000 requested |
+| Transaction size | **1,185 bytes**, as predicted by test F8 |
+| End-to-end latency | 2.8–3.6 s (CoinGecko fetch + sign + submit + `confirmed`) |
+| `init_feed` transaction | 349 bytes |
+| Cost, 5 feeds created | 0.0038 SOL |
+| Fee per update | 0.000005 SOL |
+
+The 37,818 CU against 34,319 measured in isolation is the ~3,500 CU of Anchor
+account deserialisation and the `PriceUpdated` event on a real feed. The 60,000
+limit in `chain.rs` therefore has about 37% headroom.
+
+Verified on-chain after the first pass: `seq` advanced 0 → 1 on all five, and
+each feed's `current_key` equals the `next_key` that was inside the signed
+payload — the rotation is driven by the signature, not by the submitter.
+
+### Live attestations verified by the browser's library
+
+The five attestations the publisher wrote were checked with
+`@noble/post-quantum`, the library the frontend will use — not the Rust signer:
+
+| | |
+|---|---|
+| ML-DSA signature verifies | 5/5 |
+| `keccak256(ml-dsa pubkey)` equals the on-chain `publisher_id` | 5/5 |
+| Payload carries the `PERMAFROST:PRICE:v1` domain tag | 5/5 |
+| Payload length | 181 bytes |
+| Tampered payload rejected | 5/5 |
+
+This closes the loop that gate G2 opened with synthetic vectors: a real price,
+signed by the real publisher key, verified by the real browser library, bound to
+real on-chain state.
+
 ## Transaction wire sizes
 
 Real signed transactions, serialised and measured. Limit is **1,232 bytes**.
