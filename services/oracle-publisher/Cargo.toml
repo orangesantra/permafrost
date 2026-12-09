@@ -32,6 +32,25 @@ ml-dsa = "0.1.2"
 sha2 = "0.11.3"
 bs58 = "0.5.1"
 solana-winternitz = { version = "0.3.0", features = ["sign"] }
+solana-keypair = "3"
+solana-signer = "3"
+solana-instruction = "3.4.0"
+# PDA derivation needs both: `sha2` compiles `derive_program_address`, and
+# `curve25519` provides the off-curve check it calls at runtime. With only
+# `sha2` it compiles and then panics.
+solana-pubkey = { version = "4.2.0", features = ["sha2", "curve25519"] }
+solana-hash = "4"
+base64 = "0.23.1"
+solana-message = "4"
+# `wincode` gates `VersionedTransaction::try_new`; `serde` gates bincode
+# serialisation for the wire format.
+solana-transaction = { version = "4", features = ["serde", "wincode"] }
+bincode = "1"
+# Pinned to the versions programs/permafrost/tests/test_feed.rs already builds
+# against. The 6.x line renamed Pubkey to Address and dropped
+# Transaction::new/find_program_address; matching the tests keeps one API across
+# the repo. These pins are local to this lockfile and do not touch the
+# program's (docs/decisions.md D10).
 
 [dev-dependencies]
 tempfile = "3.27.0"

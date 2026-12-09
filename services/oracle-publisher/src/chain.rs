@@ -1,0 +1,299 @@
+//! Transaction building and submission.
+//!
+//! Account lists are fixed by the transaction-size budget, not by taste.
+//! `update_price` carries a 849-byte signature and a 41-byte key, which puts
+//! the transaction at 1,185 of the 1,232-byte packet limit. Each extra account
+//! key costs 33 bytes, so there is room for one and no more (`CLAUDE.md` rule
+//! 4). Adding an account here fails at runtime, not at compile time.
+
+use pq_core::{WOTS_KEY_LEN, WOTS_SIG_LEN};
+use solana_hash::Hash;
+use solana_instruction::{AccountMeta, Instruction};
+use solana_keypair::Keypair;
+use solana_message::{Message, VersionedMessage};
+use solana_pubkey::Pubkey;
+use solana_signer::Signer as _;
+use solana_transaction::versioned::VersionedTransaction;
+
+use crate::{
+    program::{self, UpdatePriceArgs},
+    rpc,
+};
+
+/// PDA seed prefix, matching `programs/permafrost/src/constants.rs`.
+pub const FEED_SEED: &[u8] = b"feed";
+
+/// Requested compute limit. Verification measured at 34,319 CU; this leaves
+/// generous headroom while staying far below the 200,000 default, so the
+/// scheduler can pack more of these per block.
+pub const COMPUTE_UNIT_LIMIT: u32 = 60_000;
+
+/// The 1,232-byte packet limit. Asserted before every submission.
+pub const MAX_TX_BYTES: usize = 1232;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("reading {path}: {source}")]
+    ReadKeypair {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path} is not a 64-byte Solana keypair JSON array")]
+    MalformedKeypair { path: String },
+    #[error("{0} is not a base58 address")]
+    BadAddress(String),
+    #[error(
+        "transaction is {got} bytes, over the {MAX_TX_BYTES}-byte packet limit. \
+         An account or argument was added without a size budget (CLAUDE.md rule 4)."
+    )]
+    TooLarge { got: usize },
+    #[error(transparent)]
+    Rpc(#[from] rpc::Error),
+    #[error("feed account {address} is owned by {owner}, not the program {expected}")]
+    WrongOwner {
+        address: String,
+        owner: String,
+        expected: String,
+    },
+    #[error(transparent)]
+    Decode(#[from] program::DecodeError),
+}
+
+/// Load the fee payer from a 64-byte keypair JSON file.
+///
+/// Only the fee payer is Ed25519 here. It cannot forge a price or move vault
+/// funds — the signed message binds all of that — so its blast radius is the
+/// SOL it holds.
+pub fn load_keypair(path: &str) -> Result<Keypair, Error> {
+    let text = std::fs::read_to_string(path).map_err(|source| Error::ReadKeypair {
+        path: path.to_string(),
+        source,
+    })?;
+    let bytes: Vec<u8> = serde_json::from_str(&text).map_err(|_| Error::MalformedKeypair {
+        path: path.to_string(),
+    })?;
+    Keypair::try_from(&bytes[..]).map_err(|_| Error::MalformedKeypair {
+        path: path.to_string(),
+    })
+}
+
+pub fn parse_pubkey(s: &str) -> Result<Pubkey, Error> {
+    s.parse().map_err(|_| Error::BadAddress(s.to_string()))
+}
+
+/// The feed's address.
+///
+/// `key0` is in the seed deliberately: without it, anyone could front-run
+/// `init_feed` for a known `(publisher_id, feed_id)` and seize the address with
+/// a key they control. Because the first key is part of the address, a
+/// front-runner only ever creates a different, unused account.
+pub fn feed_address(
+    program_id: &Pubkey,
+    publisher_id: &[u8; 32],
+    feed_id: &[u8; 32],
+    key0: &[u8; WOTS_KEY_LEN],
+) -> (Pubkey, u8) {
+    let hash = pq_core::feed_seed_hash(publisher_id, feed_id, key0);
+    // `derive_program_address` replaced `find_program_address`; it searches
+    // bumps downward from 255 exactly as Anchor's `bump` does, and returns None
+    // only if every bump lands on the curve, which cannot happen in practice.
+    Pubkey::derive_program_address(&[FEED_SEED, &hash], program_id)
+        .expect("a valid bump exists for these seeds")
+}
+
+fn compute_budget_ix(units: u32) -> Instruction {
+    // The ComputeBudget program takes no accounts.
+    Instruction {
+        program_id: solana_pubkey::pubkey!("ComputeBudget111111111111111111111111111111"),
+        accounts: vec![],
+        data: rpc::compute_unit_limit_data(units),
+    }
+}
+
+/// Build the `update_price` transaction.
+///
+/// Exactly two instructions and exactly one account key beyond the fee payer
+/// and the two program ids.
+#[allow(clippy::too_many_arguments)]
+pub fn update_price_tx(
+    program_id: &Pubkey,
+    feed: &Pubkey,
+    payer: &Keypair,
+    blockhash: Hash,
+    seq: u64,
+    price: i64,
+    expo: i32,
+    liquidity_usd: u64,
+    source_ts: i64,
+    publish_ts: i64,
+    next_key: &[u8; WOTS_KEY_LEN],
+    signature: &[u8; WOTS_SIG_LEN],
+) -> Result<(VersionedTransaction, usize), Error> {
+    let data = UpdatePriceArgs {
+        seq,
+        price,
+        expo,
+        liquidity_usd,
+        source_ts,
+        publish_ts,
+        next_key,
+        signature,
+    }
+    .encode();
+
+    let update = Instruction {
+        program_id: *program_id,
+        accounts: vec![AccountMeta::new(*feed, false)],
+        data,
+    };
+    let message = Message::new_with_blockhash(
+        &[compute_budget_ix(COMPUTE_UNIT_LIMIT), update],
+        Some(&payer.pubkey()),
+        &blockhash,
+    );
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[payer])
+        .expect("the fee payer is the only required signer");
+    let wire = bincode::serialize(&tx).expect("transaction serialises");
+    // Checked here rather than discovered as a dropped packet.
+    if wire.len() > MAX_TX_BYTES {
+        return Err(Error::TooLarge { got: wire.len() });
+    }
+    Ok((tx, wire.len()))
+}
+
+/// Build the `init_feed` transaction.
+pub fn init_feed_tx(
+    program_id: &Pubkey,
+    feed: &Pubkey,
+    payer: &Keypair,
+    blockhash: Hash,
+    publisher_id: &[u8; 32],
+    feed_id: &[u8; 32],
+    key0: &[u8; WOTS_KEY_LEN],
+) -> Result<(VersionedTransaction, usize), Error> {
+    let init = Instruction {
+        program_id: *program_id,
+        accounts: vec![
+            AccountMeta::new(payer.pubkey(), true),
+            AccountMeta::new(*feed, false),
+            AccountMeta::new_readonly(
+                solana_pubkey::pubkey!("11111111111111111111111111111111"),
+                false,
+            ),
+        ],
+        data: program::encode_init_feed(publisher_id, feed_id, key0),
+    };
+    let message = Message::new_with_blockhash(&[init], Some(&payer.pubkey()), &blockhash);
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[payer])
+        .expect("the fee payer is the only required signer");
+    let wire = bincode::serialize(&tx).expect("transaction serialises");
+    if wire.len() > MAX_TX_BYTES {
+        return Err(Error::TooLarge { got: wire.len() });
+    }
+    Ok((tx, wire.len()))
+}
+
+/// Read a feed, confirming the account really belongs to the program.
+pub async fn read_feed(
+    rpc: &rpc::Rpc,
+    program_id: &Pubkey,
+    feed: &Pubkey,
+) -> Result<program::Feed, Error> {
+    let address = feed.to_string();
+    let (data, owner) = rpc.account(&address).await?;
+    let expected = program_id.to_string();
+    // A wrong-program account of the right size would decode to a plausible
+    // `seq`, and signing at the wrong position is unrecoverable.
+    if owner != expected {
+        return Err(Error::WrongOwner {
+            address,
+            owner,
+            expected,
+        });
+    }
+    Ok(program::Feed::decode(&data)?)
+}
+
+pub fn serialize(tx: &VersionedTransaction) -> Vec<u8> {
+    bincode::serialize(tx).expect("transaction serialises")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payer() -> Keypair {
+        Keypair::new()
+    }
+
+    #[test]
+    fn h1_update_price_fits_the_packet_with_room_to_spare() {
+        let program_id = parse_pubkey("D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD").unwrap();
+        let feed = Pubkey::new_unique();
+        let (_, size) = update_price_tx(
+            &program_id,
+            &feed,
+            &payer(),
+            Hash::default(),
+            7,
+            132_218_473,
+            -6,
+            4_367_414,
+            1_765_238_400,
+            1_765_238_430,
+            &[0xAB; WOTS_KEY_LEN],
+            &[0xCD; WOTS_SIG_LEN],
+        )
+        .unwrap();
+        // docs/measurements.md records 1,185 bytes. Hold the number here so a
+        // change to the account list or the arguments is visible immediately.
+        assert_eq!(size, 1185, "transaction size changed; re-check the budget");
+        assert!(
+            MAX_TX_BYTES - size == 47,
+            "47 bytes of slack, one account's worth is 33"
+        );
+    }
+
+    #[test]
+    fn h2_init_feed_fits_too() {
+        let program_id = parse_pubkey("D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD").unwrap();
+        let feed = Pubkey::new_unique();
+        let (_, size) = init_feed_tx(
+            &program_id,
+            &feed,
+            &payer(),
+            Hash::default(),
+            &[1u8; 32],
+            &[2u8; 32],
+            &[3u8; WOTS_KEY_LEN],
+        )
+        .unwrap();
+        assert!(size < MAX_TX_BYTES, "init_feed was {size} bytes");
+    }
+
+    #[test]
+    fn h3_feed_address_depends_on_the_first_key() {
+        // The front-running defence: change key0 and the address changes, so a
+        // front-runner creates a different, unused account.
+        let program_id = parse_pubkey("D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD").unwrap();
+        let (a, _) = feed_address(&program_id, &[1; 32], &[2; 32], &[3; WOTS_KEY_LEN]);
+        let (b, _) = feed_address(&program_id, &[1; 32], &[2; 32], &[4; WOTS_KEY_LEN]);
+        assert_ne!(a, b);
+        // Deterministic, so init-feeds and the publisher agree without a registry.
+        let (again, _) = feed_address(&program_id, &[1; 32], &[2; 32], &[3; WOTS_KEY_LEN]);
+        assert_eq!(a, again);
+    }
+
+    #[test]
+    fn h4_a_malformed_keypair_file_is_named_not_panicked_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.json");
+        std::fs::write(&path, b"[1,2,3]").unwrap();
+        let err = load_keypair(path.to_str().unwrap()).unwrap_err();
+        assert!(matches!(err, Error::MalformedKeypair { .. }), "{err}");
+
+        let missing = load_keypair("/nonexistent/keys/relayer.json").unwrap_err();
+        assert!(matches!(missing, Error::ReadKeypair { .. }), "{missing}");
+    }
+}

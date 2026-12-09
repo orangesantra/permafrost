@@ -7,9 +7,11 @@
 //! network or a validator are testable without one: [`config`] and [`sanity`]
 //! are pure, and [`coingecko`] parses captured responses in its tests.
 
+pub mod chain;
 pub mod coingecko;
 pub mod config;
 pub mod program;
+pub mod rpc;
 pub mod sanity;
 pub mod signer;
 pub mod state;
