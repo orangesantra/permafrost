@@ -287,3 +287,39 @@ supported by default"*, which does not name the crate at fault.
 Tooling: `wasm-pack` 0.13.1 installed to `~/.local/bin` from the GitHub release
 tarball. It is not in the repo and not a cargo dependency; `run.sh` prints the
 install command if it is missing.
+
+## D15 — `source_ts` means two different things, and only one is attested
+
+For `simple_price` feeds, the signed `source_ts` is CoinGecko's own
+`last_updated_at`: a claim by CoinGecko about when it priced the asset.
+
+For `onchain_token` feeds it is **the publisher's read time**, because
+`/onchain/simple/networks/solana/token_price/{mint}` returns no timestamp at
+all. The signed message cannot tell the two apart, so a consumer reading
+`source_ts` on a long-tail feed learns when *we fetched*, not when the price was
+formed. The price could be minutes stale upstream and the field would not show
+it.
+
+This is not hidden — the attestation carries `coingecko.last_updated_at: null`
+for those feeds, so anyone checking can see no upstream timestamp existed. But
+the *signed* field looks identical either way, and that asymmetry is worth
+stating plainly rather than leaving in a code comment.
+
+Measured while verifying this: CoinGecko's `last_updated_at` for majors
+advances roughly every 20 s on the Analyst plan. With
+`PUBLISH_INTERVAL_SECS=60`, every pass therefore has genuinely newer data and
+the "not newer" skip never fires in normal operation — it exists for a stalled
+upstream, which is exactly when it matters.
+
+Options if this becomes load-bearing for the vault's USD cap, which prices
+withdrawals off these feeds:
+
+1. Treat `liquidity_usd` as the freshness proxy for long-tail feeds — it comes
+   from a separate endpoint and moves with real trading.
+2. Carry an explicit `source_ts_is_observation` flag in the signed payload.
+   This costs a byte and changes `PRICE_MSG_LEN`, so it is a layout change and
+   would need `interop_vectors.rs` and both gates re-run.
+3. Restrict the vault's USD cap to feeds that carry a real upstream timestamp.
+
+Option 3 is the cheapest and is the current intent: the cap should price
+against SOL/USD, which is a `simple_price` feed.

@@ -177,6 +177,9 @@ pub async fn publish_once(
     let quote = ctx.cg.quote(feed).await?;
     let now = now_unix()?;
     // The on-chain endpoint reports no timestamp, so the read time stands in.
+    // Note what that means: for those feeds the signed `source_ts` is when *we
+    // fetched*, not when the price was formed, and the signed message cannot
+    // distinguish the two cases. See docs/decisions.md D15.
     let source_ts = quote.source_ts.unwrap_or(now);
     let liquidity = match feed.min_liquidity_usd {
         None => None,
