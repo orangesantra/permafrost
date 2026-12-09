@@ -1,0 +1,789 @@
+//! Read-only HTTP view of the publisher's attestations (`plan.md` §7.3).
+//!
+//! # What this serves, and what it deliberately does not
+//!
+//! A `Feed` account on chain holds the price, the exponent and the key
+//! position. It does **not** hold the ML-DSA-65 attestation: the signature is
+//! 3,309 bytes and the verifying key 1,952, so neither fits in a Solana
+//! transaction, let alone in an account the program rewrites every minute. That
+//! attestation is the one part of an update only the publisher has, and serving
+//! it is the entire reason this API exists.
+//!
+//! Everything else the browser reads from the chain itself. There is no RPC
+//! call anywhere in this module and no proxying of on-chain state: a page that
+//! took the current price from here rather than from a validator would be
+//! trusting this process, which is exactly backwards.
+//!
+//! | Fact | Source of truth |
+//! |---|---|
+//! | current price, `seq`, `current_key` | the `Feed` account, read by the browser |
+//! | ML-DSA attestation over the signed bytes | this API |
+//! | price history | this API — the chain keeps only the latest |
+//!
+//! The server holds no key material. [`serve`] uses the signer to derive the
+//! feed addresses, then drops it, so a compromise of this port leaks nothing
+//! that was not already public.
+
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use tower_http::cors::{Any, CorsLayer};
+
+use crate::{
+    config::{FeedConfig, Source},
+    publish::{self, Context},
+    state::{Attestation, Store},
+};
+
+/// Most history records one request may ask for.
+///
+/// A full attestation is about 8.5 KB of hex, so an unbounded `limit` is a
+/// bandwidth amplifier: one short query string would ask the server to read and
+/// serialise the entire history.
+pub const MAX_HISTORY_LIMIT: usize = 200;
+/// Records returned when the caller does not say.
+pub const DEFAULT_HISTORY_LIMIT: usize = 50;
+
+/// One feed, as resolved at startup.
+///
+/// The address is derived once rather than per request because deriving it
+/// needs the first Winternitz key, and therefore the seed.
+#[derive(Debug, Clone, Serialize)]
+pub struct FeedEntry {
+    pub label: String,
+    /// Filename stem in `history/`; also accepted in place of the address in a
+    /// request path, because `SOL/USD` does not survive a URL intact.
+    pub slug: String,
+    pub address: String,
+    pub feed_id: String,
+    /// Which CoinGecko endpoint backs this feed.
+    pub source: &'static str,
+    /// CoinGecko id or SPL mint, whichever the source takes.
+    pub source_key: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_liquidity_usd: Option<u64>,
+    pub max_deviation_pct: u32,
+}
+
+/// The signing identity every attestation is checked against.
+#[derive(Debug, Clone, Serialize)]
+pub struct PublisherInfo {
+    /// `keccak256(ml_dsa_public_key)`, matching `Feed.publisher_id` on chain.
+    pub publisher_id: String,
+    /// ML-DSA-65 verifying key, 1,952 bytes of hex.
+    ///
+    /// Served once here rather than repeated in every attestation, which would
+    /// put 3.9 KB of identical hex on each record.
+    pub mldsa_public_key: String,
+}
+
+/// Everything the handlers need. Deliberately no signer and no RPC client.
+pub struct AppState {
+    publisher: PublisherInfo,
+    feeds: Vec<FeedEntry>,
+    store: Store,
+}
+
+impl AppState {
+    pub fn new(publisher: PublisherInfo, feeds: Vec<FeedEntry>, store: Store) -> Self {
+        Self {
+            publisher,
+            feeds,
+            store,
+        }
+    }
+
+    /// Resolve a path segment to a feed. Accepts the base58 address or the slug.
+    fn find(&self, key: &str) -> Option<&FeedEntry> {
+        self.feeds
+            .iter()
+            .find(|f| f.address == key || f.slug.eq_ignore_ascii_case(key))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("no feed matches {0:?}; GET /feeds lists the addresses and slugs")]
+    UnknownFeed(String),
+    #[error("{0} has published no attestation yet")]
+    NoAttestation(String),
+    #[error("reading publisher state: {0}")]
+    Store(#[from] crate::state::Error),
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: String,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            // A store error is the server's problem, not the caller's, so it
+            // must not be reported as a 404 the frontend would show as "no
+            // such feed".
+            ApiError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::NOT_FOUND,
+        };
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            tracing::error!("{self}");
+        }
+        (
+            status,
+            Json(ErrorBody {
+                error: self.to_string(),
+            }),
+        )
+            .into_response()
+    }
+}
+
+/// `GET /feeds`
+#[derive(Debug, Clone, Serialize)]
+pub struct FeedsResponse {
+    pub publisher: PublisherInfo,
+    pub feeds: Vec<FeedEntry>,
+}
+
+/// `GET /feeds/{key}/latest` — one attestation, with every signature.
+///
+/// This is the payload the browser verifies: `payload_hex` is the canonical
+/// signed bytes from `pq-core`, and the two signatures cover exactly those
+/// bytes. Nothing here is reformatted, so a verifier never has to trust that
+/// this server reassembled the message correctly.
+#[derive(Debug, Clone, Serialize)]
+pub struct LatestResponse {
+    pub feed: String,
+    pub label: String,
+    pub seq: u64,
+    /// Price as an exact decimal string, for display only.
+    pub price: String,
+    pub price_mantissa: i64,
+    pub expo: i32,
+    pub publish_ts: i64,
+    pub age_secs: i64,
+    pub tx_signature: String,
+    pub payload_hex: String,
+    pub mldsa_public_key: String,
+    pub mldsa_signature: String,
+    pub wots_signature: String,
+    pub coingecko: SourceView,
+}
+
+/// Where the price came from, so a third party can re-fetch and compare.
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceView {
+    pub endpoint: String,
+    /// The literal text CoinGecko returned, before parsing.
+    pub raw_price: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_updated_at: Option<i64>,
+}
+
+/// One point in `GET /feeds/{key}/history`.
+///
+/// Signatures are omitted unless `?full=true`. A chart needs 50 points and no
+/// signatures; including them anyway would make that request 430 KB.
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryPoint {
+    pub seq: u64,
+    pub price: String,
+    pub price_mantissa: i64,
+    pub expo: i32,
+    pub publish_ts: i64,
+    pub tx_signature: String,
+    pub raw_price: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mldsa_signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wots_signature: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryResponse {
+    pub feed: String,
+    pub label: String,
+    pub count: usize,
+    pub points: Vec<HistoryPoint>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct HistoryParams {
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub full: bool,
+}
+
+impl HistoryParams {
+    /// Clamp to `1..=MAX_HISTORY_LIMIT`. A `limit=0` is a mistake, not a
+    /// request for nothing, so it reads as one record.
+    pub fn effective_limit(&self) -> usize {
+        self.limit
+            .unwrap_or(DEFAULT_HISTORY_LIMIT)
+            .clamp(1, MAX_HISTORY_LIMIT)
+    }
+}
+
+/// `GET /health` — one row per feed.
+#[derive(Debug, Clone, Serialize)]
+pub struct HealthResponse {
+    /// False if any feed is stale or has never published.
+    pub ok: bool,
+    /// The staleness bound the `ok` flags are measured against: the same
+    /// `MAX_STALENESS_SECS` the program enforces on a hot-path withdrawal, so
+    /// "not ok" here means "the vault would reject this feed".
+    pub max_staleness_secs: i64,
+    pub feeds: Vec<FeedHealth>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FeedHealth {
+    pub label: String,
+    pub feed: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publish_ts: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_secs: Option<i64>,
+}
+
+/// Exact decimal rendering of `mantissa * 10^expo`.
+///
+/// Display only — it never feeds a signature, so it is not a canonical layout
+/// and does not belong in `pq-core`. It is still done with integer text rather
+/// than `f64`: a price shown as `0.0000072505298` when the feed signed
+/// `0.00000725052986` would make the page disagree with the chain for no reason.
+pub fn format_price(mantissa: i64, expo: i32) -> String {
+    let negative = mantissa < 0;
+    let digits = mantissa.unsigned_abs().to_string();
+    let body = if expo >= 0 {
+        // EXPO_MAX is 0, so this is only reachable through a corrupt record.
+        let zeros = usize::try_from(expo).unwrap_or(0).min(32);
+        format!("{digits}{}", "0".repeat(zeros))
+    } else {
+        let places = usize::try_from(-expo).unwrap_or(0);
+        // Needs one digit left of the point, so pad to places + 1.
+        let padded = format!("{:0>width$}", digits, width = places + 1);
+        let split = padded.len() - places;
+        format!("{}.{}", &padded[..split], &padded[split..])
+    };
+    if negative {
+        format!("-{body}")
+    } else {
+        body
+    }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::SimplePrice => "simple_price",
+        Source::OnchainToken => "onchain_token",
+    }
+}
+
+fn point(a: Attestation, full: bool) -> HistoryPoint {
+    HistoryPoint {
+        seq: a.seq,
+        price: format_price(a.price, a.expo),
+        price_mantissa: a.price,
+        expo: a.expo,
+        publish_ts: a.publish_ts,
+        tx_signature: a.tx_signature,
+        raw_price: a.coingecko.raw_price,
+        payload_hex: full.then_some(a.payload_hex),
+        mldsa_signature: full.then_some(a.mldsa_sig_hex),
+        wots_signature: full.then_some(a.wots_sig_hex),
+    }
+}
+
+async fn feeds(State(state): State<Arc<AppState>>) -> Json<FeedsResponse> {
+    Json(FeedsResponse {
+        publisher: state.publisher.clone(),
+        feeds: state.feeds.clone(),
+    })
+}
+
+async fn latest(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+) -> Result<Json<LatestResponse>, ApiError> {
+    let entry = state
+        .find(&key)
+        .ok_or_else(|| ApiError::UnknownFeed(key.clone()))?;
+    let a = state
+        .store
+        .read_history(&entry.slug, 1)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::NoAttestation(entry.label.clone()))?;
+
+    Ok(Json(LatestResponse {
+        feed: entry.address.clone(),
+        label: entry.label.clone(),
+        seq: a.seq,
+        price: format_price(a.price, a.expo),
+        price_mantissa: a.price,
+        expo: a.expo,
+        publish_ts: a.publish_ts,
+        age_secs: now_secs() - a.publish_ts,
+        tx_signature: a.tx_signature,
+        payload_hex: a.payload_hex,
+        mldsa_public_key: a.mldsa_pubkey_hex,
+        mldsa_signature: a.mldsa_sig_hex,
+        wots_signature: a.wots_sig_hex,
+        coingecko: SourceView {
+            endpoint: a.coingecko.endpoint,
+            raw_price: a.coingecko.raw_price,
+            last_updated_at: a.coingecko.last_updated_at,
+        },
+    }))
+}
+
+async fn history(
+    State(state): State<Arc<AppState>>,
+    Path(key): Path<String>,
+    Query(params): Query<HistoryParams>,
+) -> Result<Json<HistoryResponse>, ApiError> {
+    let entry = state
+        .find(&key)
+        .ok_or_else(|| ApiError::UnknownFeed(key.clone()))?;
+    let records = state
+        .store
+        .read_history(&entry.slug, params.effective_limit())?;
+    let points: Vec<_> = records.into_iter().map(|a| point(a, params.full)).collect();
+    Ok(Json(HistoryResponse {
+        feed: entry.address.clone(),
+        label: entry.label.clone(),
+        count: points.len(),
+        points,
+    }))
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Result<Json<HealthResponse>, ApiError> {
+    let now = now_secs();
+    let mut rows = Vec::with_capacity(state.feeds.len());
+    let mut all_ok = true;
+    for entry in &state.feeds {
+        // A feed whose history cannot be read is reported as not ok rather than
+        // failing the whole endpoint: /health exists to say which feed is
+        // broken, so it has to answer when one is.
+        let newest = state.store.read_history(&entry.slug, 1).unwrap_or_default();
+        let row = match newest.first() {
+            Some(a) => {
+                let age = now - a.publish_ts;
+                FeedHealth {
+                    label: entry.label.clone(),
+                    feed: entry.address.clone(),
+                    ok: age <= pq_core::MAX_STALENESS_SECS,
+                    seq: Some(a.seq),
+                    publish_ts: Some(a.publish_ts),
+                    age_secs: Some(age),
+                }
+            }
+            None => FeedHealth {
+                label: entry.label.clone(),
+                feed: entry.address.clone(),
+                ok: false,
+                seq: None,
+                publish_ts: None,
+                age_secs: None,
+            },
+        };
+        all_ok &= row.ok;
+        rows.push(row);
+    }
+    Ok(Json(HealthResponse {
+        ok: all_ok,
+        max_staleness_secs: pq_core::MAX_STALENESS_SECS,
+        feeds: rows,
+    }))
+}
+
+/// Build the router.
+///
+/// CORS is open to any origin. Every response here is public, unauthenticated,
+/// read-only data that is already on a public chain, and the frontend is served
+/// from a different origin in development and in the demo. There are no
+/// cookies and no credentials, so there is nothing for a hostile origin to
+/// gain by reading what it could fetch directly.
+pub fn router(state: Arc<AppState>) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([axum::http::Method::GET, axum::http::Method::HEAD]);
+    Router::new()
+        .route("/feeds", get(feeds))
+        .route("/feeds/{key}/latest", get(latest))
+        .route("/feeds/{key}/history", get(history))
+        .route("/health", get(health))
+        .layer(cors)
+        .with_state(state)
+}
+
+/// Derive every feed address, then drop the signer.
+pub fn build_state(ctx: Context, configs: &[FeedConfig]) -> anyhow::Result<AppState> {
+    let publisher = PublisherInfo {
+        publisher_id: hex(&ctx.signer.publisher_id()),
+        mldsa_public_key: hex(ctx.signer.mldsa_pubkey()),
+    };
+    let mut feeds = Vec::with_capacity(configs.len());
+    for config in configs {
+        let (address, _key0) = publish::feed_address(&ctx, config)?;
+        feeds.push(FeedEntry {
+            label: config.label.clone(),
+            slug: config.slug(),
+            address: address.to_string(),
+            feed_id: hex(&config.feed_id()),
+            source: source_name(config.source),
+            source_key: config.source_key().to_string(),
+            min_liquidity_usd: config.min_liquidity_usd,
+            max_deviation_pct: config.max_deviation_pct,
+        });
+    }
+
+    let Context { store, signer, .. } = ctx;
+    // Explicit, because it is the point: past here the process is serving
+    // public data and can no longer sign anything.
+    drop(signer);
+
+    Ok(AppState {
+        publisher,
+        feeds,
+        store,
+    })
+}
+
+/// Serve until the process is interrupted.
+pub async fn serve(ctx: Context, configs: &[FeedConfig], bind: &str) -> anyhow::Result<()> {
+    let addr: SocketAddr = bind
+        .parse()
+        .map_err(|e| anyhow::anyhow!("API_BIND {bind:?} is not a socket address: {e}"))?;
+    let state = Arc::new(build_state(ctx, configs)?);
+
+    tracing::info!("serving {} feeds on http://{addr}", state.feeds.len());
+    for feed in &state.feeds {
+        tracing::info!("  {} -> /feeds/{}/latest", feed.label, feed.slug);
+    }
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+            tracing::info!("shutting down");
+        })
+        .await?;
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::SourceInfo;
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    const SOL_ADDR: &str = "DeCX7gy6ZFtDkWuP1dn8sjXLkgBbKE7uvfYq5Ra96xdB";
+
+    fn entry(label: &str, slug: &str, address: &str) -> FeedEntry {
+        FeedEntry {
+            label: label.into(),
+            slug: slug.into(),
+            address: address.into(),
+            feed_id: "7d".repeat(32),
+            source: "simple_price",
+            source_key: "solana".into(),
+            min_liquidity_usd: None,
+            max_deviation_pct: 25,
+        }
+    }
+
+    fn attestation(seq: u64, price: i64, expo: i32, publish_ts: i64) -> Attestation {
+        Attestation {
+            feed: SOL_ADDR.into(),
+            feed_label: "SOL/USD".into(),
+            seq,
+            payload_hex: "12".repeat(181),
+            mldsa_pubkey_hex: "99".repeat(1952),
+            mldsa_sig_hex: "ef".repeat(3309),
+            wots_sig_hex: "cd".repeat(849),
+            tx_signature: format!("tx-seq-{seq}"),
+            coingecko: SourceInfo {
+                endpoint: "/simple/price?ids=solana".into(),
+                raw_price: "187.23".into(),
+                last_updated_at: Some(1_765_238_400),
+            },
+            price,
+            expo,
+            publish_ts,
+        }
+    }
+
+    /// Two feeds: `sol-usd` with history, `btc-usd` with none.
+    fn fixture() -> (tempfile::TempDir, Arc<AppState>) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = now_secs();
+        for (i, seq) in (1..=3u64).enumerate() {
+            store
+                .append_history(
+                    "sol-usd",
+                    &attestation(seq, 18720 + seq as i64, -2, now - 60 * (2 - i as i64)),
+                )
+                .unwrap();
+        }
+        let state = AppState::new(
+            PublisherInfo {
+                publisher_id: "fc494a05".repeat(8),
+                mldsa_public_key: "99".repeat(1952),
+            },
+            vec![
+                entry("SOL/USD", "sol-usd", SOL_ADDR),
+                entry(
+                    "BTC/USD",
+                    "btc-usd",
+                    "BtC11111111111111111111111111111111111111",
+                ),
+            ],
+            store,
+        );
+        (dir, Arc::new(state))
+    }
+
+    async fn raw(state: Arc<AppState>, uri: &str) -> axum::http::Response<Body> {
+        router(state)
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    async fn get(state: Arc<AppState>, uri: &str) -> (StatusCode, serde_json::Value) {
+        let res = raw(state, uri).await;
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    #[test]
+    fn a1_prices_render_exactly() {
+        assert_eq!(format_price(18723, -2), "187.23");
+        assert_eq!(format_price(68000, 0), "68000");
+        // The long-tail case this project exists for: nine significant digits
+        // fourteen places down. An f64 round-trip loses the last of them.
+        assert_eq!(format_price(725_052_986, -14), "0.00000725052986");
+        assert_eq!(format_price(132_218_473, -6), "132.218473");
+        // EXPO_MIN, where the mantissa is entirely to the right of the point.
+        assert_eq!(format_price(1, -18), "0.000000000000000001");
+        // A leading digit must not be eaten when places == digit count.
+        assert_eq!(format_price(5, -1), "0.5");
+        assert_eq!(format_price(123, -3), "0.123");
+        // Not reachable from a valid feed, but must not panic or truncate.
+        assert_eq!(format_price(-5, -1), "-0.5");
+        assert_eq!(format_price(i64::MIN, -2), "-92233720368547758.08");
+    }
+
+    #[test]
+    fn a2_history_limits_are_clamped() {
+        let p = |limit: Option<usize>| HistoryParams { limit, full: false }.effective_limit();
+        assert_eq!(p(None), DEFAULT_HISTORY_LIMIT);
+        // limit=0 is a mistake, not a request for an empty array.
+        assert_eq!(p(Some(0)), 1);
+        assert_eq!(p(Some(10)), 10);
+        // An unbounded limit would make one short query string read the whole
+        // history and serialise it.
+        assert_eq!(p(Some(100_000)), MAX_HISTORY_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn a3_feeds_lists_the_publisher_once_and_every_feed() {
+        let (_d, state) = fixture();
+        let (status, body) = get(state, "/feeds").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body["publisher"]["mldsa_public_key"]
+                .as_str()
+                .unwrap()
+                .len(),
+            1952 * 2,
+            "ML-DSA-65 verifying key is 1,952 bytes"
+        );
+        let feeds = body["feeds"].as_array().unwrap();
+        assert_eq!(feeds.len(), 2);
+        assert_eq!(feeds[0]["label"], "SOL/USD");
+        assert_eq!(feeds[0]["address"], SOL_ADDR);
+        assert_eq!(feeds[0]["slug"], "sol-usd");
+        // The key is served once at the top, not repeated per feed.
+        assert!(feeds[0].get("mldsa_public_key").is_none());
+    }
+
+    #[tokio::test]
+    async fn a4_latest_is_reachable_by_address_and_by_slug() {
+        // The route pattern is axum 0.8's `{key}`; under 0.7's `:key` this
+        // would 404 on every request, which is why it is asserted here.
+        let (_d, state) = fixture();
+        let (by_slug, a) = get(state.clone(), "/feeds/sol-usd/latest").await;
+        let (by_addr, b) = get(state.clone(), &format!("/feeds/{SOL_ADDR}/latest")).await;
+        assert_eq!((by_slug, by_addr), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(a["seq"], b["seq"]);
+        assert_eq!(a["seq"], 3, "newest attestation");
+        assert_eq!(a["price"], "187.23");
+        assert_eq!(a["price_mantissa"], 18723);
+    }
+
+    #[tokio::test]
+    async fn a5_latest_carries_every_signature_at_full_length() {
+        // This response is the whole reason the API exists: the attestation
+        // cannot fit on chain, so if any of it is missing or reformatted the
+        // browser cannot verify an update at all.
+        let (_d, state) = fixture();
+        let (_, body) = get(state, "/feeds/sol-usd/latest").await;
+        assert_eq!(body["payload_hex"].as_str().unwrap().len(), 181 * 2);
+        assert_eq!(body["mldsa_signature"].as_str().unwrap().len(), 3309 * 2);
+        assert_eq!(body["wots_signature"].as_str().unwrap().len(), 849 * 2);
+        assert_eq!(body["mldsa_public_key"].as_str().unwrap().len(), 1952 * 2);
+        assert_eq!(body["tx_signature"], "tx-seq-3");
+        // The source text is passed through unparsed so a third party can
+        // re-fetch and compare.
+        assert_eq!(body["coingecko"]["raw_price"], "187.23");
+    }
+
+    #[tokio::test]
+    async fn a6_history_is_newest_first_and_omits_signatures_by_default() {
+        let (_d, state) = fixture();
+        let (status, body) = get(state, "/feeds/sol-usd/history").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], 3);
+        let points = body["points"].as_array().unwrap();
+        assert_eq!(points[0]["seq"], 3, "newest first");
+        assert_eq!(points[2]["seq"], 1);
+        // 50 points with signatures would be ~430 KB; a chart needs none of it.
+        for p in points {
+            assert!(p.get("mldsa_signature").is_none());
+            assert!(p.get("payload_hex").is_none());
+            assert!(p["price"].is_string(), "but still enough to plot");
+        }
+    }
+
+    #[tokio::test]
+    async fn a7_history_honours_limit_and_full() {
+        let (_d, state) = fixture();
+        let (_, body) = get(state.clone(), "/feeds/sol-usd/history?limit=2").await;
+        assert_eq!(body["count"], 2);
+        assert_eq!(body["points"][0]["seq"], 3);
+
+        let (_, full) = get(state, "/feeds/sol-usd/history?limit=1&full=true").await;
+        let p = &full["points"][0];
+        assert_eq!(p["mldsa_signature"].as_str().unwrap().len(), 3309 * 2);
+        assert_eq!(p["wots_signature"].as_str().unwrap().len(), 849 * 2);
+    }
+
+    #[tokio::test]
+    async fn a8_unknown_feed_and_silent_feed_are_different_404s() {
+        // The frontend shows these to a user, so "you asked for nothing that
+        // exists" must not read the same as "this feed has not published yet".
+        let (_d, state) = fixture();
+        let (status, body) = get(state.clone(), "/feeds/nope/latest").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(body["error"].as_str().unwrap().contains("no feed matches"));
+
+        let (status, body) = get(state.clone(), "/feeds/btc-usd/latest").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("no attestation yet"),
+            "{body}"
+        );
+        // A feed that has never published still has a readable, empty history.
+        let (status, body) = get(state, "/feeds/btc-usd/history").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["count"], 0);
+    }
+
+    #[tokio::test]
+    async fn a9_health_measures_against_the_programs_own_staleness_bound() {
+        let (_d, state) = fixture();
+        let (status, body) = get(state, "/health").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["max_staleness_secs"], pq_core::MAX_STALENESS_SECS);
+        // One feed is fresh, the other has never published, so the whole
+        // service is not ok.
+        assert_eq!(body["ok"], false);
+        let rows = body["feeds"].as_array().unwrap();
+        assert_eq!(rows[0]["label"], "SOL/USD");
+        assert_eq!(rows[0]["ok"], true);
+        assert_eq!(rows[0]["seq"], 3);
+        assert!(rows[0]["age_secs"].as_i64().unwrap() < pq_core::MAX_STALENESS_SECS);
+        assert_eq!(rows[1]["label"], "BTC/USD");
+        assert_eq!(rows[1]["ok"], false);
+        assert!(rows[1].get("seq").is_none(), "never published");
+    }
+
+    #[tokio::test]
+    async fn a10_a_feed_past_the_staleness_bound_reports_not_ok() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let stale = now_secs() - pq_core::MAX_STALENESS_SECS - 1;
+        store
+            .append_history("sol-usd", &attestation(7, 18723, -2, stale))
+            .unwrap();
+        let state = Arc::new(AppState::new(
+            PublisherInfo {
+                publisher_id: "00".repeat(32),
+                mldsa_public_key: "99".repeat(1952),
+            },
+            vec![entry("SOL/USD", "sol-usd", SOL_ADDR)],
+            store,
+        ));
+        let (_, body) = get(state, "/health").await;
+        assert_eq!(body["ok"], false);
+        assert_eq!(body["feeds"][0]["ok"], false);
+        // Still reports the position, so the operator can see it is publishing
+        // but behind rather than dead.
+        assert_eq!(body["feeds"][0]["seq"], 7);
+    }
+
+    #[tokio::test]
+    async fn a11_responses_are_readable_cross_origin() {
+        // The page is served from a different origin than this port in both
+        // development and the demo, so a missing CORS header breaks every
+        // request with no server-side error to find.
+        let (_d, state) = fixture();
+        let res = raw(state, "/feeds").await;
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-origin")
+                .map(|v| v.to_str().unwrap()),
+            Some("*")
+        );
+    }
+}

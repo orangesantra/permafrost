@@ -4,6 +4,7 @@
 //! oracle-publisher plan                       feed addresses and key0; sends nothing
 //! oracle-publisher init-feeds                 create any feed that does not exist
 //! oracle-publisher run [--once]               fetch, sign and submit on a loop
+//! oracle-publisher serve                      read-only HTTP view of the attestations
 //!
 //! oracle-publisher vault address <label> <feed> <owner> <usd/day>
 //! oracle-publisher vault show    <label> <feed> <owner> <usd/day>
@@ -28,7 +29,7 @@ use std::{process::ExitCode, time::Duration};
 
 use anyhow::Context as _;
 use oracle_publisher::{
-    chain, coingecko,
+    api, chain, coingecko,
     config::{self, FeedConfig},
     publish::{self, Context, FeedRuntime, Outcome},
     rpc,
@@ -84,9 +85,15 @@ async fn dispatch() -> anyhow::Result<()> {
         "plan" => plan(&ctx, &feeds).await,
         "init-feeds" => init_feeds(&ctx, &feeds).await,
         "run" => run(&ctx, &feeds, once).await,
+        "serve" => {
+            let bind = std::env::var("API_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+            api::serve(ctx, &feeds, &bind).await
+        }
         "vault" => vault(&ctx, &args[1..]).await,
         other => {
-            anyhow::bail!("unknown command {other:?}; expected plan, init-feeds, run or vault")
+            anyhow::bail!(
+                "unknown command {other:?}; expected plan, init-feeds, run, serve or vault"
+            )
         }
     }
 }

@@ -383,3 +383,55 @@ Verified after the upgrade: the deployed bytes are identical to the local
 artifact over the program's length with zero padding beyond it, all five feeds
 survived at seq 6, the on-chain IDL now carries all seven instructions and both
 account types, and a publish pass still lands.
+
+## D18 — The HTTP API serves only what the chain cannot hold
+
+`plan.md` §7.3 describes the publisher's API as the frontend's data source. Built
+that way it would have been a price proxy, and a page reading the current price
+from it would be trusting this process rather than a validator — which inverts
+the entire point of putting signed prices on chain.
+
+So the API makes no RPC call at all. The split:
+
+| Fact | Source of truth |
+|---|---|
+| current price, `seq`, `current_key` | the `Feed` account, read by the browser |
+| ML-DSA-65 attestation over the signed bytes | this API |
+| price history | this API — the chain keeps only the latest |
+
+The attestation is the part that genuinely cannot live on chain: 3,309 bytes of
+signature and a 1,952-byte verifying key, against a 1,232-byte transaction
+limit. That is the whole reason the service exists.
+
+Two consequences worth recording:
+
+**It holds no key material.** `api::build_state` derives the five feed addresses
+from the signer, then drops it. Deriving them needs the seed because a feed's
+address commits to its first Winternitz key, but nothing after startup does, so
+the serving process cannot sign anything.
+
+**History is compact by default.** A full attestation is ~8.5 KB of hex, so 50
+of them is 72 KB on the wire where a chart needs 1.8 KB. `/history` omits the
+signatures unless asked with `?full=true`; `/latest` always includes them. Both
+measured — see `docs/measurements.md`.
+
+`limit` is clamped to 200. Unbounded, one short query string would ask the
+server to read and serialise an entire history file.
+
+### The verifier is the deliverable, not the API
+
+`tools/verify-attestation/` checks a live publisher using `@noble/post-quantum`
+and nothing from this repo. Against devnet on 2026-12-09 it ran 42 checks over
+all five feeds with no failures.
+
+The check that earns its keep is C3. C2 — "the ML-DSA signature verifies" —
+only proves the publisher signed *something*. C3 decodes the 181 signed bytes
+by hand against the `pq-core` layout and asserts the feed address, `seq`, price,
+exponent and `publish_ts` inside them match the JSON fields served alongside.
+A server returning an honest signature next to a dishonest price passes C2 and
+fails C3.
+
+C5 is the other one worth having: it walks the history and asserts `seq` runs
+consecutively with no repeats. A repeated position is the single unrecoverable
+failure in this design, and it is now externally observable rather than only
+assumed.

@@ -7,6 +7,7 @@
 //! network or a validator are testable without one: [`config`] and [`sanity`]
 //! are pure, and [`coingecko`] parses captured responses in its tests.
 
+pub mod api;
 pub mod chain;
 pub mod coingecko;
 pub mod config;

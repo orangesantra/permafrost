@@ -235,3 +235,30 @@ failed. An earlier revision asserted only `is_err()` and f2 "passed" while
 actually failing on `FuturePrice` — it would have kept passing with signature
 verification entirely broken. Negative tests in this repo must name the error
 they expect.
+
+## HTTP API response sizes
+
+Measured against the live publisher state on 2026-12-09 (five feeds, eight
+attestations each) with `curl ... | wc -c`.
+
+| Endpoint | Bytes |
+|---|---|
+| `GET /health` | 715 |
+| `GET /feeds` | 5,437 |
+| `GET /feeds/sol-usd/history?limit=50` | 1,758 |
+| `GET /feeds/sol-usd/latest` | 13,027 |
+| `GET /feeds/sol-usd/history?limit=50&full=true` | 71,646 |
+
+`/feeds` is 5.4 KB because it carries the 1,952-byte ML-DSA verifying key as
+hex, once. Repeating it per feed would have made it 20 KB for the same
+information.
+
+The last two rows are the same eight records. Signatures are 97% of the bytes,
+which is why `/history` omits them unless asked: a chart needs 1.8 KB, and the
+verification panel needs one `/latest`. Had history defaulted to `full`, a
+50-point chart would have cost 72 KB — and 430 KB once the history is long
+enough to fill the limit.
+
+`/latest` is 13 KB and irreducible: 8.5 KB of signatures plus the 3.9 KB
+verifying key is what a browser needs to verify an update without trusting the
+server.

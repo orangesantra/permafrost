@@ -98,6 +98,19 @@ program's `Cargo.lock`:
 ```
 
 They need node and `wasm-pack`, so they are not part of `cargo test`.
+
+A third gate checks the running service rather than a layout. It uses
+`@noble/post-quantum` and imports nothing from this repo, so it is the check a
+reviewer who does not trust the repo can run:
+
+```sh
+cd services/oracle-publisher && cargo run -- serve   # API_BIND, default 127.0.0.1:8080
+cd tools/verify-attestation && npm install && node verify-attestation.mjs http://127.0.0.1:8080
+```
+
+It decodes the 181 signed bytes by hand and asserts they agree with the JSON
+served beside them. If you change a signed layout, update that decoder too — it
+is deliberately a second implementation, and it failing is the signal.
 `crates/pq-core/tests/interop_vectors.rs` freezes their key vectors — the
 canonical `PriceUpdate` encoding and `publisher_id` — where every build sees
 them. If you change a signed layout, that test fails first; run the gates next.
