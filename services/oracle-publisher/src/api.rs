@@ -120,6 +120,14 @@ pub enum ApiError {
     NoAttestation(String),
     #[error("reading publisher state: {0}")]
     Store(#[from] crate::state::Error),
+    #[error(
+        "{feed}: stored attestation at seq {seq} is not a readable price payload: {problem:?}"
+    )]
+    CorruptAttestation {
+        feed: String,
+        seq: u64,
+        problem: pq_core::DecodeError,
+    },
 }
 
 #[derive(Serialize)]
@@ -133,7 +141,9 @@ impl IntoResponse for ApiError {
             // A store error is the server's problem, not the caller's, so it
             // must not be reported as a 404 the frontend would show as "no
             // such feed".
-            ApiError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            ApiError::Store(_) | ApiError::CorruptAttestation { .. } => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
             _ => StatusCode::NOT_FOUND,
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -162,6 +172,11 @@ pub struct FeedsResponse {
 /// signed bytes from `pq-core`, and the two signatures cover exactly those
 /// bytes. Nothing here is reformatted, so a verifier never has to trust that
 /// this server reassembled the message correctly.
+///
+/// Every scalar below is **decoded from `payload_hex`**, not read from a field
+/// stored next to it. A server that served an honest signature beside a
+/// dishonest price is the attack `tools/verify-attestation` check C3 looks for;
+/// decoding makes it unrepresentable here rather than merely detectable.
 #[derive(Debug, Clone, Serialize)]
 pub struct LatestResponse {
     pub feed: String,
@@ -171,8 +186,15 @@ pub struct LatestResponse {
     pub price: String,
     pub price_mantissa: i64,
     pub expo: i32,
+    /// Pool liquidity in whole USD, or 0 where the source has no pool.
+    pub liquidity_usd: u64,
+    /// CoinGecko's own `last_updated_at` for this price.
+    pub source_ts: i64,
     pub publish_ts: i64,
     pub age_secs: i64,
+    /// The key that will sign position `seq + 1`, committed to by this
+    /// signature. The UI shows it as the next root in the rotation strip.
+    pub next_key: String,
     pub tx_signature: String,
     pub payload_hex: String,
     pub mldsa_public_key: String,
@@ -339,15 +361,30 @@ async fn latest(
         .next()
         .ok_or_else(|| ApiError::NoAttestation(entry.label.clone()))?;
 
+    let raw = hex::decode(&a.payload_hex).map_err(|_| ApiError::CorruptAttestation {
+        feed: entry.label.clone(),
+        seq: a.seq,
+        problem: pq_core::DecodeError::WrongLength,
+    })?;
+    let signed =
+        pq_core::decode_price_update(&raw).map_err(|problem| ApiError::CorruptAttestation {
+            feed: entry.label.clone(),
+            seq: a.seq,
+            problem,
+        })?;
+
     Ok(Json(LatestResponse {
         feed: entry.address.clone(),
         label: entry.label.clone(),
-        seq: a.seq,
-        price: format_price(a.price, a.expo),
-        price_mantissa: a.price,
-        expo: a.expo,
-        publish_ts: a.publish_ts,
-        age_secs: now_secs() - a.publish_ts,
+        seq: signed.seq,
+        price: format_price(signed.price, signed.expo),
+        price_mantissa: signed.price,
+        expo: signed.expo,
+        liquidity_usd: signed.liquidity_usd,
+        source_ts: signed.source_ts,
+        publish_ts: signed.publish_ts,
+        age_secs: now_secs() - signed.publish_ts,
+        next_key: hex::encode(signed.next_key),
         tx_signature: a.tx_signature,
         payload_hex: a.payload_hex,
         mldsa_public_key: a.mldsa_pubkey_hex,
@@ -523,12 +560,30 @@ mod tests {
         }
     }
 
+    /// A real canonical payload, because `/latest` decodes it now. A made-up
+    /// hex string would be rejected, which is the point of the decoder.
+    fn payload(seq: u64, price: i64, expo: i32, publish_ts: i64) -> String {
+        let next_key = [0xabu8; pq_core::WOTS_KEY_LEN];
+        let update = pq_core::PriceUpdate {
+            program_id: &[1u8; 32],
+            feed: &[2u8; 32],
+            seq,
+            price,
+            expo,
+            liquidity_usd: 4_367_414,
+            source_ts: publish_ts - 24,
+            publish_ts,
+            next_key: &next_key,
+        };
+        hex::encode(update.canonical_bytes())
+    }
+
     fn attestation(seq: u64, price: i64, expo: i32, publish_ts: i64) -> Attestation {
         Attestation {
             feed: SOL_ADDR.into(),
             feed_label: "SOL/USD".into(),
             seq,
-            payload_hex: "12".repeat(181),
+            payload_hex: payload(seq, price, expo, publish_ts),
             mldsa_pubkey_hex: "99".repeat(1952),
             mldsa_sig_hex: "ef".repeat(3309),
             wots_sig_hex: "cd".repeat(849),
@@ -673,6 +728,48 @@ mod tests {
         // The source text is passed through unparsed so a third party can
         // re-fetch and compare.
         assert_eq!(body["coingecko"]["raw_price"], "187.23");
+    }
+
+    #[tokio::test]
+    async fn a5b_scalars_come_out_of_the_signed_bytes() {
+        // These three are only in the payload; nothing stores them alongside.
+        // Serving them decoded is what makes the JSON unable to disagree with
+        // the signature.
+        let (_d, state) = fixture();
+        let (_, body) = get(state, "/feeds/sol-usd/latest").await;
+        assert_eq!(body["liquidity_usd"], 4_367_414);
+        assert_eq!(
+            body["source_ts"].as_i64().unwrap(),
+            body["publish_ts"].as_i64().unwrap() - 24
+        );
+        assert_eq!(body["next_key"].as_str().unwrap(), "ab".repeat(41));
+        // And the decoded seq agrees with the record it came from.
+        assert_eq!(body["seq"], 3);
+    }
+
+    #[tokio::test]
+    async fn a5c_an_undecodable_payload_is_a_server_error_not_a_guess() {
+        // Serving a price from the stored scalars when the signed bytes cannot
+        // be read would be exactly the inconsistency the decoder prevents.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let mut broken = attestation(1, 18723, -2, now_secs());
+        broken.payload_hex = "12".repeat(181);
+        store.append_history("sol-usd", &broken).unwrap();
+        let state = Arc::new(AppState::new(
+            PublisherInfo {
+                publisher_id: "00".repeat(32),
+                mldsa_public_key: "99".repeat(1952),
+            },
+            vec![entry("SOL/USD", "sol-usd", SOL_ADDR)],
+            store,
+        ));
+        let (status, body) = get(state, "/feeds/sol-usd/latest").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            body["error"].as_str().unwrap().contains("not a readable"),
+            "{body}"
+        );
     }
 
     #[tokio::test]

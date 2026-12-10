@@ -92,6 +92,12 @@ fn seed_from_env(var: &'static str) -> Result<[u8; SEED_LEN], Error> {
     Ok(bytes)
 }
 
+/// Parse a 32-byte hex seed. Public so a caller can supply a vault seed that
+/// came from a recovery phrase instead of the publisher's environment.
+pub fn decode_seed_hex(s: &str) -> Option<[u8; SEED_LEN]> {
+    decode_hex32(s.trim())
+}
+
 fn decode_hex32(s: &str) -> Option<[u8; SEED_LEN]> {
     if s.len() != SEED_LEN * 2 {
         return None;
@@ -126,6 +132,19 @@ impl Signer {
             mldsa_pubkey,
             publisher_id,
         }
+    }
+
+    /// Swap the WOTS seed, keeping the ML-DSA identity.
+    ///
+    /// A vault created in the browser derives its keys from the user's recovery
+    /// phrase, not from `ORACLE_WOTS_SEED_HEX`. This lets the CLI act as that
+    /// user — which is how the browser path gets exercised against devnet
+    /// before the frontend exists. Vault actions never use ML-DSA, so the
+    /// publisher identity is irrelevant here but is left intact rather than
+    /// zeroed, so logs stay truthful about which publisher is running.
+    pub fn with_wots_seed(mut self, wots_seed: [u8; SEED_LEN]) -> Self {
+        self.wots_seed = wots_seed;
+        self
     }
 
     /// `keccak256(ml-dsa pubkey)`, which the feed stores.

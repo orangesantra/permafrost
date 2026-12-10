@@ -31,8 +31,11 @@ but nine of its technical assumptions were disproved by measurement on Day 1.
 6. **Checked math only** (`u128` for USD/lamport arithmetic). `overflow-checks`
    is on in release; do not turn it off.
 7. **Never read or print `.env` or `keys/`.** Config comes from env vars.
-8. Keccak-256 is the project hash, via `solana-keccak-hasher`. Do not introduce
-   SHA-256.
+8. Keccak-256 is the project hash for **every signed layout, digest and
+   derivation**, via `solana-keccak-hasher`. Do not introduce SHA-256 there.
+   The one exception is BIP-39's own phrase encoding in `pq-wasm`, whose
+   checksum is SHA-256 by specification; the seed it produces is still Keccak
+   (`docs/decisions.md` D19).
 
 ## Toolchain
 

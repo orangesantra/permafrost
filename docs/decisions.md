@@ -435,3 +435,70 @@ C5 is the other one worth having: it walks the history and asserts `seq` runs
 consecutively with no repeats. A repeated position is the single unrecoverable
 failure in this design, and it is now externally observable rather than only
 assumed.
+
+## D19 — The browser package, and what a recovery phrase is
+
+`gates/g3-wasm` proved one function could sign in a browser. `pq-wasm/` is the
+shipped package, widened to everything the UI needs: creating a vault,
+withdrawing, locking down, and re-verifying a signature locally.
+
+It lives at the repo root, not under `crates/`, because the root `Cargo.toml`
+globs `crates/*` — putting it there would pull `wasm-bindgen` and `bip39` into
+the program's `Cargo.lock` and break the three pins in D10.
+
+**124 KB of wasm**, 12 exports, built by `./pq-wasm/run.sh`, which is also the
+gate: it compiles the crate for `wasm32` and for the host, runs every
+deterministic export on both through one shared `parity_report()`, and requires
+byte-identical output. One implementation across two compilers, rather than two
+harnesses that can drift.
+
+### The phrase is BIP-39 words, not a BIP-39 seed
+
+A 24-word phrase encodes 256 bits of entropy using BIP-39's English wordlist and
+its checksum. The checksum is the reason to use the standard at all: a single
+mistyped word is rejected instead of deriving a different seed, and a different
+seed shows an empty vault, which looks exactly like lost funds.
+
+The *seed* is not BIP-39's. BIP-39 would run PBKDF2-HMAC-SHA512; we use
+`pq_core::seed_from_recovery_entropy`, which is
+`keccak256("PERMAFROST:RECOVERY-SEED:v1" ‖ entropy)`.
+
+Two reasons. The project keeps one hash family, so rule 8 in `CLAUDE.md` holds
+where it matters — SHA-256 now appears only inside BIP-39's own phrase
+encoding, never in a signed layout or a digest, and the rule has been reworded
+to say so. And the phrase must not look like a working wallet seed: restoring it
+in a wallet would derive an unrelated Ed25519 key and show nothing, so matching
+BIP-39's seed derivation would promise an interoperability that does not exist.
+Standardness buys nothing for recovery either — the WOTS key derivation is
+ours regardless, so the words alone never recover funds without this code.
+
+### A payload decoder, in the crate that owns the layout
+
+The oracle page shows `liquidity_usd`, `source_ts` and the next key root. None
+are stored in an `Attestation`; all three are inside the signed payload. So
+`pq_core::decode_price_update` reads them back, and `GET /feeds/:id/latest` now
+serves **every scalar decoded from `payload_hex`** rather than from fields
+stored beside it.
+
+That makes the C3 failure in D18 — an honest signature served next to a
+dishonest price — unrepresentable rather than merely detectable. A payload that
+cannot be decoded is a 500 naming the feed and seq, not a guess from the stored
+scalars.
+
+### Proven on devnet, before any frontend existed
+
+`VAULT_WOTS_SEED_HEX` lets the CLI sign as a browser user would. With a phrase
+generated in node through the wasm build:
+
+| Step | Result |
+|---|---|
+| wasm `vault_key_at(seed, domain, 0)` | `e9ce04f7c7d9…` |
+| CLI `vault address` from the same seed | **identical** |
+| `open_vault` on devnet | `A3VNMaqsBKwonXeT5sKKmGa3rp7wok6mQbAcA2mkAbYc`, 358 B |
+| `deposit` 0.2 SOL | confirmed |
+| `withdraw_pq` 0.05 SOL | confirmed, 1,158 B, key rotated to seq 1 |
+| wasm `vault_key_at(seed, domain, 1)` | `7451b7892e0f…`, equal to the vault's new on-chain `current_key` |
+
+That last row is the one worth having: the browser can read a vault's `seq`,
+derive the key the chain is actually expecting, and sign at it. The whole
+quantum-safe path works from a phrase typed into a page.

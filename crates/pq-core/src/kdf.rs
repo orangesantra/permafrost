@@ -130,6 +130,26 @@ fn expand(tag: &[u8; 32], inputs: &[&[u8]], out: &mut [u8]) {
 ///
 /// Distinct `feed_id` or `seq` values give independent chain starts, which the
 /// signature crate requires: chain starts must never be reused across keys.
+/// Domain tag for turning recovery-phrase entropy into a WOTS seed.
+pub const DOMAIN_RECOVERY_SEED: &[u8] = b"PERMAFROST:RECOVERY-SEED:v1";
+
+/// Length of the entropy a 24-word recovery phrase encodes.
+pub const RECOVERY_ENTROPY_LEN: usize = 32;
+
+/// Turn recovery-phrase entropy into the seed every vault key derives from.
+///
+/// Lives here, beside [`derive_wots_material`], because it is the first link in
+/// the same chain: the browser creates a vault from a phrase and the CLI must
+/// reach the identical keys from the identical words, or the vault is
+/// unspendable. A phrase is encoded with BIP-39 (its wordlist and its
+/// checksum), but the seed is **not** BIP-39's PBKDF2-SHA512 output — it is
+/// Keccak over the raw entropy, so the project keeps one hash family and the
+/// phrase cannot be mistaken for a working wallet seed. See
+/// `docs/decisions.md` D19.
+pub fn seed_from_recovery_entropy(entropy: &[u8; RECOVERY_ENTROPY_LEN]) -> [u8; SEED_LEN] {
+    solana_keccak_hasher::hashv(&[DOMAIN_RECOVERY_SEED, entropy]).to_bytes()
+}
+
 pub fn derive_wots_material(seed: &[u8; SEED_LEN], feed_id: &[u8; 32], seq: u64) -> WotsMaterial {
     let tag = padded_tag(DOMAIN_WOTS_KDF);
     let seq_le = seq.to_le_bytes();
@@ -237,5 +257,28 @@ mod tests {
         let other_seq = derive_salt(&SEED, &FEED_A, 4, &DIGEST, 0);
         assert_ne!(base, other_digest);
         assert_ne!(base, other_seq);
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn k9_recovery_seed_is_domain_separated_and_stable() {
+        let entropy = [7u8; RECOVERY_ENTROPY_LEN];
+        let seed = seed_from_recovery_entropy(&entropy);
+        // Frozen: a change here makes every existing phrase derive different
+        // keys, which would strand funds in vaults created before it.
+        assert_eq!(
+            seed,
+            solana_keccak_hasher::hashv(&[DOMAIN_RECOVERY_SEED, &entropy]).to_bytes()
+        );
+        // Not the bare hash of the entropy: the domain tag must be covered.
+        assert_ne!(seed, solana_keccak_hasher::hash(&entropy).to_bytes());
+        // One bit of entropy changes the whole seed.
+        let mut other = entropy;
+        other[31] ^= 1;
+        assert_ne!(seed, seed_from_recovery_entropy(&other));
     }
 }

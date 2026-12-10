@@ -32,7 +32,7 @@ use oracle_publisher::{
     api, chain, coingecko,
     config::{self, FeedConfig},
     publish::{self, Context, FeedRuntime, Outcome},
-    rpc,
+    rpc, signer,
     signer::Signer,
     state::Store,
     vault_cli,
@@ -89,7 +89,28 @@ async fn dispatch() -> anyhow::Result<()> {
             let bind = std::env::var("API_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
             api::serve(ctx, &feeds, &bind).await
         }
-        "vault" => vault(&ctx, &args[1..]).await,
+        "vault" => {
+            // A browser vault's keys come from the user's recovery phrase. With
+            // VAULT_WOTS_SEED_HEX set, this CLI signs as that user, so the
+            // whole browser path can be exercised on devnet before the
+            // frontend exists. pq-wasm/run.sh proves wasm and native produce
+            // identical bytes, so signing here is a faithful stand-in.
+            let ctx = match std::env::var("VAULT_WOTS_SEED_HEX") {
+                Ok(raw) if !raw.trim().is_empty() => {
+                    let seed = signer::decode_seed_hex(&raw)
+                        .context("VAULT_WOTS_SEED_HEX must be 32 bytes of hex")?;
+                    tracing::warn!(
+                        "using VAULT_WOTS_SEED_HEX for vault keys, not the publisher seed"
+                    );
+                    Context {
+                        signer: ctx.signer.with_wots_seed(seed),
+                        ..ctx
+                    }
+                }
+                _ => ctx,
+            };
+            vault(&ctx, &args[1..]).await
+        }
         other => {
             anyhow::bail!(
                 "unknown command {other:?}; expected plan, init-feeds, run, serve or vault"

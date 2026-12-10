@@ -22,7 +22,10 @@ extern crate std;
 pub mod kdf;
 pub mod price;
 
-pub use kdf::{derive_salt, derive_wots_material, WotsMaterial, SEED_LEN};
+pub use kdf::{
+    derive_salt, derive_wots_material, seed_from_recovery_entropy, WotsMaterial,
+    RECOVERY_ENTROPY_LEN, SEED_LEN,
+};
 pub use price::{parse_decimal_price, PriceParseError};
 
 /// Length of a `solana-winternitz` verifying key (41 bytes).
@@ -207,6 +210,89 @@ impl VaultAction<'_> {
     }
 }
 
+/// Keccak-256, the project's one hash.
+///
+/// Exposed so no other crate has to pick a hasher: the browser must compute the
+/// same digest the program verifies, and `solana-keccak-hasher` is the only
+/// implementation that is the `sol_keccak256` syscall on-chain and `sha3`
+/// everywhere else.
+pub fn keccak256(data: &[u8]) -> [u8; 32] {
+    solana_keccak_hasher::hash(data).to_bytes()
+}
+
+/// A [`PriceUpdate`] read back from its canonical bytes.
+///
+/// Owned, so it needs no lifetime and works in `no_std` without allocating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedPriceUpdate {
+    pub program_id: [u8; 32],
+    pub feed: [u8; 32],
+    pub seq: u64,
+    pub price: i64,
+    pub expo: i32,
+    pub liquidity_usd: u64,
+    pub source_ts: i64,
+    pub publish_ts: i64,
+    pub next_key: [u8; WOTS_KEY_LEN],
+}
+
+/// Why a canonical price payload could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeError {
+    /// Not exactly [`PRICE_MSG_LEN`] bytes.
+    WrongLength,
+    /// The leading 32 bytes are not the zero-padded [`DOMAIN_PRICE`] tag.
+    WrongDomain,
+}
+
+/// Read a canonical price payload.
+///
+/// The decoder lives beside the encoder on purpose: this crate is the single
+/// definition of the layout, so a field that moves can only move in both
+/// directions at once. `p0_decode_round_trips` is what enforces that.
+///
+/// Callers that received a payload over the wire get every signed field from
+/// the signed bytes themselves, rather than from fields alongside them that
+/// could disagree.
+pub fn decode_price_update(bytes: &[u8]) -> Result<DecodedPriceUpdate, DecodeError> {
+    if bytes.len() != PRICE_MSG_LEN {
+        return Err(DecodeError::WrongLength);
+    }
+    if bytes[..32] != padded_tag(DOMAIN_PRICE) {
+        return Err(DecodeError::WrongDomain);
+    }
+    let mut r = Reader { buf: bytes, at: 32 };
+    Ok(DecodedPriceUpdate {
+        program_id: r.take32(),
+        feed: r.take32(),
+        seq: u64::from_le_bytes(r.take()),
+        price: i64::from_le_bytes(r.take()),
+        expo: i32::from_le_bytes(r.take()),
+        liquidity_usd: u64::from_le_bytes(r.take()),
+        source_ts: i64::from_le_bytes(r.take()),
+        publish_ts: i64::from_le_bytes(r.take()),
+        next_key: r.take(),
+    })
+}
+
+/// Mirror of [`Writer`], so the read order is written once per layout too.
+struct Reader<'a> {
+    buf: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> [u8; N] {
+        let mut out = [0u8; N];
+        out.copy_from_slice(&self.buf[self.at..self.at + N]);
+        self.at += N;
+        out
+    }
+    fn take32(&mut self) -> [u8; 32] {
+        self.take::<32>()
+    }
+}
+
 /// Address derivation for a feed account, hashed into its PDA seed.
 ///
 /// `key0` is included deliberately. Without it, anyone could front-run
@@ -336,4 +422,82 @@ pub fn usd_e6_for_lamports(lamports: u64, price: i64, expo: i32) -> Result<u64, 
         .ok_or(UsdMathError::Overflow)?
         / denominator;
     u64::try_from(usd_e6).map_err(|_| UsdMathError::Overflow)
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    #[test]
+    fn p0_decode_round_trips() {
+        let next_key = [0xabu8; WOTS_KEY_LEN];
+        let update = PriceUpdate {
+            program_id: &[1u8; 32],
+            feed: &[2u8; 32],
+            seq: 8,
+            price: 6_287,
+            expo: -2,
+            liquidity_usd: 4_367_414,
+            source_ts: 1_796_829_177,
+            publish_ts: 1_796_829_201,
+            next_key: &next_key,
+        };
+        let decoded = decode_price_update(&update.canonical_bytes()).unwrap();
+        // Every field, so a decoder that silently read two of them from the
+        // same offset could not pass.
+        assert_eq!(decoded.program_id, [1u8; 32]);
+        assert_eq!(decoded.feed, [2u8; 32]);
+        assert_eq!(decoded.seq, 8);
+        assert_eq!(decoded.price, 6_287);
+        assert_eq!(decoded.expo, -2);
+        assert_eq!(decoded.liquidity_usd, 4_367_414);
+        assert_eq!(decoded.source_ts, 1_796_829_177);
+        assert_eq!(decoded.publish_ts, 1_796_829_201);
+        assert_eq!(decoded.next_key, next_key);
+    }
+
+    #[test]
+    fn p1_negative_exponent_and_large_values_survive() {
+        let next_key = [0u8; WOTS_KEY_LEN];
+        let update = PriceUpdate {
+            program_id: &[0u8; 32],
+            feed: &[0u8; 32],
+            seq: u64::MAX,
+            price: i64::MAX,
+            expo: EXPO_MIN,
+            liquidity_usd: u64::MAX,
+            source_ts: i64::MIN,
+            publish_ts: 0,
+            next_key: &next_key,
+        };
+        let d = decode_price_update(&update.canonical_bytes()).unwrap();
+        assert_eq!((d.seq, d.price, d.expo), (u64::MAX, i64::MAX, EXPO_MIN));
+        assert_eq!((d.liquidity_usd, d.source_ts), (u64::MAX, i64::MIN));
+    }
+
+    #[test]
+    fn p2_a_payload_from_another_domain_is_refused() {
+        // A vault action is the same shape family; decoding one as a price
+        // would hand a caller plausible nonsense.
+        let next_key = [0u8; WOTS_KEY_LEN];
+        let action = VaultAction {
+            program_id: &[0u8; 32],
+            vault: &[0u8; 32],
+            seq: 0,
+            action: VaultActionKind::WithdrawSol,
+            amount: 0,
+            destination: &[0u8; 32],
+            next_key: &next_key,
+        };
+        let bytes = action.canonical_bytes();
+        assert_eq!(
+            decode_price_update(&bytes[..PRICE_MSG_LEN]),
+            Err(DecodeError::WrongDomain)
+        );
+        assert_eq!(decode_price_update(&[]), Err(DecodeError::WrongLength));
+        assert_eq!(
+            decode_price_update(&[0u8; PRICE_MSG_LEN + 1]),
+            Err(DecodeError::WrongLength)
+        );
+    }
 }
