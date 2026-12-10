@@ -563,3 +563,64 @@ Verified live against four mints and one id: 3 upstream calls, wrapped SOL
 priced with 9 decimals and $16.06B reserve, a bogus mint returned with
 `priced_by: "none"`, and path-traversal, over-limit and whitespace inputs all
 refused with 400 before any upstream call.
+
+## D21 — The oracle page, and the check that was nearly decorative
+
+`app/` is Next.js 15 with the app router. `/oracle` is wired end to end; `/` and
+`/vault` render their shell and state what is missing.
+
+Two deviations from `plan.md` §8, both deliberate:
+
+**No Tailwind.** The design canvas is inline-styled, so those styles transfer
+into JSX almost unchanged. Rewriting them as utility classes would have cost
+hours and risked drifting from the design, which is the spec. Tokens live in
+`globals.css` as custom properties so no page hardcodes a hex twice.
+
+**No Solana SDK on the oracle page.** It needs one account type. `src/lib/chain.ts`
+reads and decodes the `Feed` account with plain `fetch` over JSON-RPC. The point
+of reading from a validator rather than our own API is trust; a dependency would
+not make it any truer.
+
+**wasm is fetched, not bundled.** `public/pq/` is served as a static asset and
+`init()` is given its URL. wasm-pack's bundler target needs per-bundler setup
+that differs between webpack and Turbopack, and Next switches between them; a
+static fetch behaves identically under both. Measured: 124,364 bytes served as
+`application/wasm`, and `/oracle` is 125 kB of first-load JS without it.
+
+### Who checks what, and why it is split that way
+
+| Check | Whose code |
+|---|---|
+| ML-DSA-65 signature | `@noble/post-quantum` — independent of the Rust signer |
+| `publisher_id` | `@noble/hashes` keccak, against the feed account |
+| signed bytes vs the chain | this repo's TS decoder, a third implementation |
+| Winternitz signature | `pq-wasm`, because nothing third-party implements it |
+
+Verifying our own signature with our own code would prove very little, so the
+two checks that can use foreign implementations do.
+
+The Winternitz check needs the key that *signed* the update, and the chain has
+already rotated past it. It is the `next_key` the **previous** attestation
+committed to, so the page fetches two history records to get it. That is also
+why the rotation strip can show three keys.
+
+### The finding
+
+`npm run verify:live` imports the page's own `verifyAttestation` and runs it
+against live data in node. Its first run reported 45 of 50 checks passing, with
+the same failure on all five feeds: **flipping a byte of the price did not break
+the chain comparison.**
+
+The check compared the domain, the feed address, `seq` and the rotated key — and
+not the price. Those are all the fields a tampered *price* leaves untouched. So
+the tamper toggle would have shown ML-DSA failing in red next to a green "the
+program accepted this" badge, beside a forged number. The one demo on the page
+whose job is to show a forgery being caught would have half-endorsed it.
+
+It now compares every field the program stores: price, exponent, liquidity, both
+timestamps, `seq` and the committed key. The check went from "the rotation looks
+right" to "the program accepted exactly these bytes", which is what the badge
+claims. 45 of 45 after the fix, across all five feeds.
+
+Worth recording because the honest path was green throughout. Only testing the
+*dishonest* path found it — a verifier that cannot fail is not a verifier.

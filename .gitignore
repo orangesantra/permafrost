@@ -28,3 +28,13 @@ gates/*/js/pkg/
 # byte-identical to native; the app imports it from there.
 pq-wasm/target/
 pq-wasm/pkg/
+
+# Next.js app
+app/.next/
+app/out/
+app/.env.local
+app/next-env.d.ts
+app/tsconfig.tsbuildinfo
+# Built wasm, copied in by `npm run wasm` / `npm run wasm:node`.
+app/public/pq/
+app/.wasm-node/
