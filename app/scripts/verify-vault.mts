@@ -359,6 +359,18 @@ if (!feePayer) {
       derived === vault.currentKey,
       `derived ${derived.slice(0, 12)}… vs chain ${vault.currentKey.slice(0, 12)}…`);
 
+    // What the recover flow promises: the policy is part of the address, so
+    // recovering with the wrong cap points at an address where nothing exists.
+    // It cannot land on a different real vault, because the first key is in the
+    // hash too and nobody else's vault was derived from this phrase.
+    {
+      const wrongPolicy = pq.vault_seed_hash(key0, ownerHex, feedHex, '1');
+      const elsewhere = await vaultAddressFromSeedHash(wrongPolicy);
+      check('recovering with the wrong policy finds no vault, not another one',
+        elsewhere.address !== vaultAddress && (await getAccount(elsewhere.address)) === null,
+        elsewhere.address);
+    }
+
     const pricingFeed = await readFeed(vault.feed);
     check('the pricing feed reads from devnet', pricingFeed !== null, vault.feed);
 

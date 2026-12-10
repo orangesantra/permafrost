@@ -176,6 +176,11 @@ export default function VaultPage() {
   const [limitUsd, setLimitUsd] = useState('100');
   const [feedChoice, setFeedChoice] = useState('');
 
+  // Recover: the 24 words plus the policy, which is all the address needs.
+  const [recovering, setRecovering] = useState(false);
+  const [recoverPhrase, setRecoverPhrase] = useState('');
+  const [recoverOwner, setRecoverOwner] = useState('');
+
   // Unlock and actions.
   const [unlockPassword, setUnlockPassword] = useState('');
   const [typedPhrase, setTypedPhrase] = useState('');
@@ -356,6 +361,67 @@ export default function VaultPage() {
           ? `Vault opened, ${size} bytes on the wire. The encrypted phrase is in this browser.`
           : `Vault opened, ${size} bytes. This browser refused to store anything, so the 24 words are your only copy.`,
         signature,
+      });
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // --------------------------------------------------------------- recover
+  /**
+   * Find a vault again from its words.
+   *
+   * The policy is inside the address, so recovery needs the feed, the cap and
+   * the hot owner as well as the phrase — and getting any of them wrong derives
+   * a different address that does not exist, which is a clear failure rather
+   * than a wrong vault.
+   */
+  const recover = async () => {
+    if (!pq || !wallet) return;
+    setError(null);
+    setBusy('Looking for the vault');
+    try {
+      if (password.length < 8) throw new Error('Use a password of at least 8 characters.');
+      if (password !== confirm) throw new Error('The two passwords do not match.');
+      const seedHex = pq.recovery_phrase_to_seed(
+        recoverPhrase.trim().replace(/\s+/g, ' '),
+      );
+      const owner = recoverOwner.trim() || wallet;
+      const dailyLimitUsdE6 = parseUsd(limitUsd);
+      const policy = { label: '', feed: feedChoice, owner, dailyLimitUsdE6 };
+      const { address } = await deriveVault(pq, seedHex, policy);
+      const account = await getAccount(address);
+      if (!account) {
+        throw new Error(
+          `No vault exists at ${address}, which is where those words and this ` +
+            `policy point. Check the feed, the daily limit and the hot owner — ` +
+            `all three are part of the address.`,
+        );
+      }
+      const onChain = decodeVault(account.data);
+      const entry: StoredVault = {
+        version: 1,
+        address,
+        label: policy.label,
+        feed: policy.feed,
+        feedLabel: feeds.find((f) => f.address === policy.feed)?.label ?? '',
+        owner,
+        dailyLimitUsdE6: dailyLimitUsdE6.toString(),
+        createdAt: Date.now(),
+        ...(await sealSeed(seedHex, password)),
+      };
+      saveVault(entry);
+      setStored(listVaults());
+      setActive(entry);
+      setSeed(seedHex);
+      setRecovering(false);
+      setRecoverPhrase('');
+      setPassword('');
+      setConfirm('');
+      setNotice({
+        text: `Recovered ${address}, at key position ${onChain.seq} and holding ${formatSol(BigInt(account.lamports))} SOL.`,
       });
     } catch (err) {
       setError(message(err));
@@ -580,11 +646,23 @@ export default function VaultPage() {
                   type="button"
                   onClick={() => {
                     setCreating((c) => !c);
+                    setRecovering(false);
                     setActive(null);
                   }}
                   style={{ ...buttonStyle('ghost'), minHeight: 44 }}
                 >
                   {creating ? 'Cancel' : 'Create a vault'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecovering((r) => !r);
+                    setCreating(false);
+                    setActive(null);
+                  }}
+                  style={{ ...buttonStyle('ghost'), minHeight: 44 }}
+                >
+                  {recovering ? 'Cancel' : 'Recover with 24 words'}
                 </button>
               </div>
             </div>
@@ -728,6 +806,104 @@ export default function VaultPage() {
                 </button>
               </>
             )}
+          </Panel>
+        ) : null}
+
+        {recovering && wallet ? (
+          <Panel title="Recover a vault from its 24 words">
+            <p style={{ margin: 0, color: 'var(--muted)' }}>
+              The words alone are not enough to find the vault, because the
+              policy is hashed into its address. Give the same feed, daily limit
+              and hot owner it was opened with — getting one wrong derives an
+              address that does not exist, which fails clearly rather than
+              finding somebody else&rsquo;s vault.
+            </p>
+            <textarea
+              value={recoverPhrase}
+              onChange={(e) => setRecoverPhrase(e.target.value)}
+              rows={3}
+              spellCheck={false}
+              placeholder="All 24 words, in order"
+              className="mono"
+              style={{ ...inputStyle, minHeight: 90, padding: 12, resize: 'vertical' }}
+            />
+            <div
+              style={{
+                display: 'grid',
+                gap: 12,
+                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              }}
+            >
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>Feed</span>
+                <select
+                  value={feedChoice}
+                  onChange={(e) => setFeedChoice(e.target.value)}
+                  style={{ ...inputStyle, background: 'var(--panel-solid)' }}
+                >
+                  {feeds.map((feed) => (
+                    <option key={feed.address} value={feed.address}>
+                      {feed.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>
+                  Daily limit, USD
+                </span>
+                <input
+                  value={limitUsd}
+                  onChange={(e) => setLimitUsd(e.target.value)}
+                  inputMode="decimal"
+                  className="mono"
+                  style={inputStyle}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>
+                  Hot owner (blank = this wallet)
+                </span>
+                <input
+                  value={recoverOwner}
+                  onChange={(e) => setRecoverOwner(e.target.value)}
+                  placeholder={short(wallet, 6, 6)}
+                  spellCheck={false}
+                  className="mono"
+                  style={inputStyle}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>
+                  New password for this browser
+                </span>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  style={inputStyle}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 14, color: 'var(--muted)' }}>Again</span>
+                <input
+                  type="password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  autoComplete="new-password"
+                  style={inputStyle}
+                />
+              </label>
+            </div>
+            <button
+              type="button"
+              style={{ ...buttonStyle('primary'), alignSelf: 'flex-start' }}
+              disabled={busy !== null || !pq || recoverPhrase.trim().length === 0}
+              onClick={() => void recover()}
+            >
+              {busy === 'Looking for the vault' ? 'Looking…' : 'Find the vault'}
+            </button>
           </Panel>
         ) : null}
 
@@ -1095,7 +1271,7 @@ export default function VaultPage() {
             <p style={{ margin: 0, color: 'var(--muted)' }}>
               {stored.length > 0
                 ? 'Pick a vault above, or create another.'
-                : 'No vault in this browser yet. Create one, or paste its 24 words after creating it elsewhere.'}
+                : 'No vault in this browser yet. Create one, or recover an existing one from its 24 words.'}
             </p>
           </Panel>
         ) : null}

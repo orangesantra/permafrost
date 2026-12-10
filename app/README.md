@@ -145,7 +145,14 @@ fails AES-GCM's authentication tag rather than deriving different bytes, so no
 typo silently signs at the wrong position.
 
 That copy is **not** a backup: clearing site data takes it with it, which is why
-the create flow will not proceed until the words have been shown and confirmed.
+the create flow will not proceed until the words have been shown and confirmed —
+and why there is a **Recover with 24 words** path, without which "the words are
+your backup" would be a claim the product could not honour.
+
+Recovery needs the policy as well as the words, because the feed, the cap and
+the hot owner are hashed into the address. Getting one wrong derives an address
+where nothing exists, which fails clearly; it cannot land on someone else's
+vault, because the first key is in that hash too. `verify:vault` asserts that.
 WebCrypto's PBKDF2 offers only the SHA family, which is the second narrow
 exception to this project's Keccak rule, after BIP-39's own checksum.
 
