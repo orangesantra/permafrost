@@ -202,6 +202,15 @@ fi
 
 if listening "$WEB_PORT"; then
   echo "  frontend: port $WEB_PORT already serving, reusing it"
+elif pgrep -f 'next dev' >/dev/null 2>&1; then
+  # A second dev server on another port would still share app/.next with the
+  # first, and they overwrite each other's build output: the running one starts
+  # answering 500 with "ENOENT .next/server/app/page.js" and only a clean
+  # restart fixes it. Found by starting one on 3099 beside one on 3000.
+  echo "  frontend: a dev server is already running on another port." >&2
+  echo "  Two share app/.next and corrupt each other, so this one is not" >&2
+  echo "  starting. Stop the other first, or use its port." >&2
+  exit 1
 else
   start "frontend" "$LOG_DIR/web.log" \
     bash -c "cd app && exec npm run dev -- --port $WEB_PORT"
