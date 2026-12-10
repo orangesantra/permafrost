@@ -23,6 +23,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { getAccount, readFeed } from '../src/lib/chain.js';
+import { connectWallet } from '../src/lib/wallet.js';
 import type { PqWasm } from '../src/lib/pq.js';
 import { PROGRAM_ID, RPC_URL } from '../src/lib/env.js';
 import { hex, unhex } from '../src/lib/hex.js';
@@ -131,7 +132,75 @@ const FEED = 'DeCX7gy6ZFtDkWuP1dn8sjXLkgBbKE7uvfYq5Ra96xdB'; // SOL/USD
 const DAILY_LIMIT_USD_E6 = 100_000_000n; // $100/day
 const WITHDRAW_LAMPORTS = 1_000_000n; // 0.001 SOL
 
-console.log('recovery phrases');
+// ---------------------------------------------------------------------------
+// Wallet shapes
+//
+// Wallets disagree about where the address goes after `connect()`. Phantom
+// resolves with `{ publicKey }`; Solflare and others resolve with nothing and
+// set it on the provider. Assuming one shape is a `TypeError` on the other, and
+// that is precisely what shipped — so the handling is pinned here against every
+// shape, which needs no browser.
+// ---------------------------------------------------------------------------
+console.log('wallet shapes');
+{
+  const ADDRESS = '4xHEQLjeVXiYUkQcHqEN8NTMnqCZ6SR5ojv1dnYBvDzv';
+  const shapes: [string, Record<string, unknown>][] = [
+    [
+      'Phantom: connect() resolves with the key',
+      { connect: async () => ({ publicKey: { toString: () => ADDRESS } }) },
+    ],
+    [
+      'Solflare: connect() resolves with nothing, key on the provider',
+      {
+        publicKey: { toString: () => ADDRESS },
+        connect: async () => undefined,
+      },
+    ],
+    [
+      'a wallet that resolves with the key as a plain string',
+      { connect: async () => ({ publicKey: ADDRESS }) },
+    ],
+    [
+      'a wallet that sets the key only once connect() resolves',
+      (() => {
+        const provider: Record<string, unknown> = { publicKey: null };
+        provider.connect = async () => {
+          provider.publicKey = { toString: () => ADDRESS };
+        };
+        return provider;
+      })(),
+    ],
+  ];
+
+  for (const [name, solana] of shapes) {
+    (globalThis as { window?: unknown }).window = { solana };
+    let got = '';
+    try {
+      got = await connectWallet();
+    } catch (err) {
+      got = `threw: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    check(name, got === ADDRESS, got);
+  }
+
+  // A wallet that reports success with no address anywhere must say so, not
+  // read `toString` of undefined.
+  (globalThis as { window?: unknown }).window = {
+    solana: { connect: async () => ({}) },
+  };
+  let refusal = '';
+  try {
+    await connectWallet();
+  } catch (err) {
+    refusal = err instanceof Error ? err.message : String(err);
+  }
+  check('a wallet with no address anywhere is reported, not a TypeError',
+    /gave no address/.test(refusal), refusal);
+
+  delete (globalThis as { window?: unknown }).window;
+}
+
+console.log('\nrecovery phrases');
 {
   const fresh = pq.generate_recovery_phrase();
   check('a generated phrase has 24 words', fresh.trim().split(/\s+/).length === 24);

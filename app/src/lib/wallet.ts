@@ -23,12 +23,23 @@ export type Signable = {
   }): Uint8Array;
 };
 
+/** Anything with a `toString`, or the address already as a string. */
+type KeyLike = string | { toString(): string };
+
+/**
+ * An injected provider.
+ *
+ * `connect` is typed as resolving to *possibly* nothing, because that is what
+ * wallets actually do. Phantom resolves with `{ publicKey }`; Solflare and
+ * others resolve with nothing and set `provider.publicKey` instead. Assuming
+ * the first shape reads `undefined.toString()` on the second.
+ */
 type Injected = {
   isPhantom?: boolean;
-  publicKey?: { toString(): string } | null;
+  publicKey?: KeyLike | null;
   connect(options?: {
     onlyIfTrusted?: boolean;
-  }): Promise<{ publicKey: { toString(): string } }>;
+  }): Promise<{ publicKey?: KeyLike | null } | void>;
   disconnect?(): Promise<void>;
   signTransaction?<T extends Signable>(transaction: T): Promise<T>;
 };
@@ -47,6 +58,33 @@ export function injectedWallet(): Injected | null {
   return window.solana ?? window.solflare ?? window.backpack ?? null;
 }
 
+/**
+ * Connect, and get the address out of whichever place the wallet put it.
+ *
+ * Both sources are checked because neither is universal, and a wallet that
+ * reports success without an address anywhere is a wallet this cannot use —
+ * said plainly, rather than as a `TypeError` from reading `toString` of
+ * `undefined`.
+ */
+async function addressFrom(
+  provider: Injected,
+  options?: { onlyIfTrusted?: boolean },
+): Promise<string> {
+  const result = await provider.connect(options);
+  const key = (result && result.publicKey) ?? provider.publicKey;
+  if (key === null || key === undefined) {
+    throw new Error(
+      'The wallet reported a successful connection but gave no address. ' +
+        'Try unlocking it and connecting again, or paste an address instead.',
+    );
+  }
+  const address = typeof key === 'string' ? key : key.toString();
+  if (address.length < 32) {
+    throw new Error(`The wallet returned ${address || 'an empty address'}.`);
+  }
+  return address;
+}
+
 /** Prompt for access. Throws if no wallet is installed or the user declines. */
 export async function connectWallet(): Promise<string> {
   const provider = injectedWallet();
@@ -55,8 +93,7 @@ export async function connectWallet(): Promise<string> {
       'No Solana wallet found in this browser. Paste an address instead.',
     );
   }
-  const { publicKey } = await provider.connect();
-  return publicKey.toString();
+  return addressFrom(provider);
 }
 
 /**
@@ -69,8 +106,7 @@ export async function reconnectWallet(): Promise<string | null> {
   const provider = injectedWallet();
   if (!provider) return null;
   try {
-    const { publicKey } = await provider.connect({ onlyIfTrusted: true });
-    return publicKey.toString();
+    return await addressFrom(provider, { onlyIfTrusted: true });
   } catch {
     return null;
   }
