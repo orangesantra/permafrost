@@ -502,3 +502,64 @@ generated in node through the wasm build:
 That last row is the one worth having: the browser can read a vault's `seq`,
 derive the key the chain is actually expecting, and sign at it. The whole
 quantum-safe path works from a phrase typed into a page.
+
+## D20 — The CoinGecko proxy belongs on the API, not in the Next.js app
+
+`plan.md` §8.1 says to call CoinGecko through a Next.js API route so the key
+never reaches the browser. The key does need a server, but that server should be
+this one. `GET /scan?mints=<csv>&ids=<csv>` prices a wallet's holdings; the page
+reads balances from a validator itself and sends only the mint list.
+
+Four reasons it sits here:
+
+**The frontend then holds no secret at all.** A Next route would put the
+CoinGecko key in the app's deployment environment. Here it stays in the one
+process that already has it, and the app can even be a static export.
+
+**The exact-decimal client already exists and is tested.** Reimplementing it in
+TypeScript is precisely where `f64` creeps back in, and the scanner's own table
+is full of the values that expose it — ACT came back as
+`0.0116507862434338132175106258879081288880216776`. Prices go through
+`pq_core::parse_decimal_price`, so a scanner price and a signed price are the
+same number.
+
+**One place to protect the oracle's quota.** The scanner is the hook page and
+the publisher shares the API key. `UpstreamBudget` caps `/scan` at 40 upstream
+calls a minute and **refuses** rather than queueing — queueing would put the
+publisher's own calls behind a burst of scans, and a stale feed looks like an
+oracle bug while a busy scanner looks like a busy scanner.
+
+**CORS, retry and backoff are already solved** in `Client::get`.
+
+The cost: the UI now depends on this service for the scanner, not just for
+attestations. On devnet both run together, so that is acceptable — but it is a
+real coupling and worth knowing before deployment.
+
+### The metadata endpoint truncates its own prices
+
+Two batched endpoints are needed, and reading the wrong field loses digits:
+
+| Endpoint | Use it for |
+|---|---|
+| `/onchain/simple/networks/solana/token_price/{csv}` | prices, full precision |
+| `/onchain/networks/solana/tokens/multi/{csv}` | symbol, name, decimals, reserve |
+
+The metadata endpoint also returns `price_usd`, **truncated to ten decimal
+places**. Measured on 2026-12-09: SPCX was `138.4445969291` there against
+`138.44459692913464236367630053029229777680748` from the price endpoint. So
+`TokenInfo` has no price field at all — the type makes the mistake impossible
+rather than relying on a comment.
+
+### An unpriced balance is not a zero balance
+
+A mint CoinGecko cannot price is dropped from the price map and listed in
+`unpriced`, never defaulted to 0. A zero would render as a worthless token; the
+scanner has to say "no market data", because an unpriced balance is still
+exposed to whoever breaks the key. Likewise a malformed upstream body is an
+error, not an empty result: reporting a wallet as holding nothing priceable is
+indistinguishable from reporting it as safe.
+
+Verified live against four mints and one id: 3 upstream calls, wrapped SOL
+priced with 9 decimals and $16.06B reserve, a bogus mint returned with
+`priced_by: "none"`, and path-traversal, over-limit and whitespace inputs all
+refused with 400 before any upstream call.

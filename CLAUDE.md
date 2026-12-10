@@ -57,7 +57,18 @@ anchor build                                    # build program + IDL
 cargo test -p pq-core                           # layout and price-parser tests
 cargo test -p permafrost --test test_feed -- --nocapture   # feed tests + measurements
 cargo fmt && cargo clippy -- -D warnings
+
+cd services/oracle-publisher && cargo run -- serve   # HTTP API, API_BIND=127.0.0.1:8080
+./pq-wasm/run.sh                                # build + gate the browser package
 ```
+
+The API serves `/feeds`, `/feeds/{address|slug}/latest`,
+`/feeds/{..}/history?limit=50[&full=true]`, `/health` and
+`/scan?mints=<csv>&ids=<csv>`. It makes **no Solana RPC call**: the browser
+reads price, `seq` and `current_key` from the feed account itself, and the API
+supplies only what cannot fit on chain — the ML-DSA attestation and the history.
+`/scan` is the CoinGecko proxy, so the key never reaches the browser
+(`docs/decisions.md` D18, D20).
 
 Run before finishing any task: `cargo fmt && cargo clippy -- -D warnings && cargo test && anchor build`.
 
@@ -101,6 +112,10 @@ program's `Cargo.lock`:
 ```
 
 They need node and `wasm-pack`, so they are not part of `cargo test`.
+
+The browser's own half is `pq-wasm/`, built and gated by `./pq-wasm/run.sh`,
+which requires its wasm32 output to be byte-identical to native. See
+`pq-wasm/README.md` for the export list and the one-time-key rule.
 
 A third gate checks the running service rather than a layout. It uses
 `@noble/post-quantum` and imports nothing from this repo, so it is the check a

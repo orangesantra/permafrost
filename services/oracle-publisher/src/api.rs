@@ -20,9 +20,12 @@
 //! | ML-DSA attestation over the signed bytes | this API |
 //! | price history | this API — the chain keeps only the latest |
 //!
-//! The server holds no key material. [`serve`] uses the signer to derive the
-//! feed addresses, then drops it, so a compromise of this port leaks nothing
-//! that was not already public.
+//! The server holds no *signing* key. [`serve`] uses the signer to derive the
+//! feed addresses, then drops it, so this port cannot sign anything.
+//!
+//! It does hold the CoinGecko key, for `/scan` — see `docs/decisions.md` D20.
+//! That is the reason the scanner proxy lives here rather than in the Next.js
+//! app: one process holds the key, and the frontend holds no secret at all.
 
 use std::{
     net::SocketAddr,
@@ -41,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::{
+    coingecko,
     config::{FeedConfig, Source},
     publish::{self, Context},
     state::{Attestation, Store},
@@ -54,6 +58,20 @@ use crate::{
 pub const MAX_HISTORY_LIMIT: usize = 200;
 /// Records returned when the caller does not say.
 pub const DEFAULT_HISTORY_LIMIT: usize = 50;
+
+/// Mints one `/scan` request may ask about.
+///
+/// A wallet with more tokens than this is rare, and the cap bounds how much
+/// CoinGecko quota a single request can spend.
+pub const MAX_SCAN_MINTS: usize = 60;
+
+/// Upstream CoinGecko requests `/scan` may make per minute, in total across all
+/// callers.
+///
+/// The publisher shares this API key. If the scanner exhausts the quota the
+/// oracle starts failing its own freshness checks, which would look like an
+/// oracle bug and is much worse than a scan being told to wait.
+pub const SCAN_UPSTREAM_BUDGET_PER_MIN: usize = 40;
 
 /// One feed, as resolved at startup.
 ///
@@ -88,11 +106,54 @@ pub struct PublisherInfo {
     pub mldsa_public_key: String,
 }
 
-/// Everything the handlers need. Deliberately no signer and no RPC client.
+/// Spends a fixed number of upstream calls per minute, refusing rather than
+/// queueing once they are gone.
+///
+/// Deliberately a hard refusal: queueing would make the publisher's own
+/// CoinGecko calls wait behind a burst of scans, which is the failure this
+/// exists to prevent.
+#[derive(Debug)]
+pub struct UpstreamBudget {
+    per_minute: usize,
+    spent: std::sync::Mutex<(u64, usize)>,
+}
+
+impl UpstreamBudget {
+    pub fn new(per_minute: usize) -> Self {
+        Self {
+            per_minute,
+            spent: std::sync::Mutex::new((0, 0)),
+        }
+    }
+
+    /// Try to reserve `n` upstream calls in the current minute.
+    pub fn take(&self, n: usize) -> bool {
+        let minute = now_secs().max(0) as u64 / 60;
+        let mut guard = match self.spent.lock() {
+            Ok(g) => g,
+            // A poisoned lock means another thread panicked holding it. Refuse
+            // rather than hand out an unbounded budget.
+            Err(_) => return false,
+        };
+        if guard.0 != minute {
+            *guard = (minute, 0);
+        }
+        if guard.1 + n > self.per_minute {
+            return false;
+        }
+        guard.1 += n;
+        true
+    }
+}
+
+/// Everything the handlers need. No signer; no Solana RPC client.
 pub struct AppState {
     publisher: PublisherInfo,
     feeds: Vec<FeedEntry>,
     store: Store,
+    /// Present only when the scanner is enabled.
+    cg: Option<coingecko::Client>,
+    scan_budget: UpstreamBudget,
 }
 
 impl AppState {
@@ -101,7 +162,15 @@ impl AppState {
             publisher,
             feeds,
             store,
+            cg: None,
+            scan_budget: UpstreamBudget::new(SCAN_UPSTREAM_BUDGET_PER_MIN),
         }
+    }
+
+    /// Enable `GET /scan`, backed by this CoinGecko client.
+    pub fn with_coingecko(mut self, cg: coingecko::Client) -> Self {
+        self.cg = Some(cg);
+        self
     }
 
     /// Resolve a path segment to a feed. Accepts the base58 address or the slug.
@@ -120,6 +189,14 @@ pub enum ApiError {
     NoAttestation(String),
     #[error("reading publisher state: {0}")]
     Store(#[from] crate::state::Error),
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("scanner is busy: more than {0} upstream price lookups this minute. Retry shortly.")]
+    ScanBudget(usize),
+    #[error("the scanner is not enabled on this server")]
+    ScanDisabled,
+    #[error("CoinGecko: {0}")]
+    Upstream(#[from] coingecko::Error),
     #[error(
         "{feed}: stored attestation at seq {seq} is not a readable price payload: {problem:?}"
     )]
@@ -144,9 +221,14 @@ impl IntoResponse for ApiError {
             ApiError::Store(_) | ApiError::CorruptAttestation { .. } => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
+            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            // 429 so a caller can tell "come back" from "you asked wrongly".
+            ApiError::ScanBudget(_) => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::ScanDisabled => StatusCode::SERVICE_UNAVAILABLE,
+            ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::NOT_FOUND,
         };
-        if status == StatusCode::INTERNAL_SERVER_ERROR {
+        if status.is_server_error() {
             tracing::error!("{self}");
         }
         (
@@ -458,6 +540,158 @@ async fn health(State(state): State<Arc<AppState>>) -> Result<Json<HealthRespons
     }))
 }
 
+/// One row of the exposure scanner's table.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanAsset {
+    /// Mint address, or `"SOL"` for the native balance.
+    pub mint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+    /// Exact decimal price, truncated to nine significant digits exactly as a
+    /// signed feed price would be. `None` means CoinGecko has no market data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<String>,
+    /// The literal text CoinGecko returned, so the page can show full
+    /// precision and a caller can re-derive the price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_price: Option<String>,
+    /// `coingecko_simple`, `coingecko_onchain`, or `none`.
+    pub priced_by: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub liquidity_usd: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScanResponse {
+    pub assets: Vec<ScanAsset>,
+    /// Mints CoinGecko could not price. Shown as "no market data" rather than
+    /// dropped, because an unpriced balance is still exposed.
+    pub unpriced: Vec<String>,
+    /// Upstream requests this scan spent.
+    pub upstream_calls: usize,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ScanParams {
+    /// Comma-separated SPL mint addresses.
+    #[serde(default)]
+    pub mints: String,
+    /// Comma-separated CoinGecko ids, for assets with no mint — `solana` for
+    /// the native balance.
+    #[serde(default)]
+    pub ids: String,
+}
+
+fn split_csv(raw: &str) -> Vec<String> {
+    let mut seen = Vec::new();
+    for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !seen.iter().any(|s: &String| s == item) {
+            seen.push(item.to_string());
+        }
+    }
+    seen
+}
+
+/// `GET /scan?mints=<csv>&ids=<csv>` — price a wallet's holdings.
+///
+/// The caller reads balances from a validator itself; this only prices them, so
+/// the CoinGecko key never reaches the browser. Prices come from the batched
+/// price endpoint and metadata from the batched token endpoint, because the
+/// latter's own `price_usd` is truncated to ten decimals.
+async fn scan(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ScanParams>,
+) -> Result<Json<ScanResponse>, ApiError> {
+    let cg = state.cg.as_ref().ok_or(ApiError::ScanDisabled)?;
+    let mints = split_csv(&params.mints);
+    let ids = split_csv(&params.ids);
+
+    if mints.is_empty() && ids.is_empty() {
+        return Err(ApiError::BadRequest(
+            "pass mints=<csv> and/or ids=<csv>; nothing to price".into(),
+        ));
+    }
+    if mints.len() > MAX_SCAN_MINTS {
+        return Err(ApiError::BadRequest(format!(
+            "{} mints requested; the limit is {MAX_SCAN_MINTS}",
+            mints.len()
+        )));
+    }
+    // A mint is base58 and never contains a slash or a space; rejecting early
+    // keeps a malformed address out of an upstream URL path.
+    if let Some(bad) = mints.iter().chain(ids.iter()).find(|s| {
+        s.len() > 64
+            || !s
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) {
+        return Err(ApiError::BadRequest(format!(
+            "{bad:?} is not a plausible mint address or CoinGecko id"
+        )));
+    }
+
+    let chunks = mints.len().div_ceil(coingecko::MAX_ADDRESSES_PER_REQUEST);
+    // Two calls per chunk of mints (prices, then metadata), plus one for ids.
+    let planned = chunks * 2 + usize::from(!ids.is_empty());
+    if !state.scan_budget.take(planned) {
+        return Err(ApiError::ScanBudget(SCAN_UPSTREAM_BUDGET_PER_MIN));
+    }
+
+    let mut assets = Vec::new();
+    let mut unpriced = Vec::new();
+
+    if !ids.is_empty() {
+        for (id, quote) in cg.simple_prices(&ids).await? {
+            assets.push(ScanAsset {
+                mint: id.clone(),
+                symbol: None,
+                name: None,
+                decimals: None,
+                price: Some(format_price(quote.mantissa, quote.expo)),
+                raw_price: Some(quote.raw),
+                priced_by: "coingecko_simple",
+                liquidity_usd: None,
+            });
+        }
+    }
+
+    if !mints.is_empty() {
+        let prices = cg.token_prices(&mints).await?;
+        let meta = cg.tokens_metadata(&mints).await?;
+        for mint in &mints {
+            let quote = prices.iter().find(|(m, _)| m == mint).map(|(_, q)| q);
+            let info = meta.iter().find(|t| &t.mint == mint);
+            if quote.is_none() {
+                unpriced.push(mint.clone());
+            }
+            assets.push(ScanAsset {
+                mint: mint.clone(),
+                symbol: info.and_then(|i| i.symbol.clone()),
+                name: info.and_then(|i| i.name.clone()),
+                decimals: info.and_then(|i| i.decimals),
+                price: quote.map(|q| format_price(q.mantissa, q.expo)),
+                raw_price: quote.map(|q| q.raw.clone()),
+                priced_by: if quote.is_some() {
+                    "coingecko_onchain"
+                } else {
+                    "none"
+                },
+                liquidity_usd: info.and_then(|i| i.liquidity_usd),
+            });
+        }
+    }
+
+    Ok(Json(ScanResponse {
+        assets,
+        unpriced,
+        upstream_calls: planned,
+    }))
+}
+
 /// Build the router.
 ///
 /// CORS is open to any origin. Every response here is public, unauthenticated,
@@ -474,12 +708,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/feeds/{key}/latest", get(latest))
         .route("/feeds/{key}/history", get(history))
         .route("/health", get(health))
+        .route("/scan", get(scan))
         .layer(cors)
         .with_state(state)
 }
 
 /// Derive every feed address, then drop the signer.
 pub fn build_state(ctx: Context, configs: &[FeedConfig]) -> anyhow::Result<AppState> {
+    // Taken before the destructure below moves the rest of the context.
     let publisher = PublisherInfo {
         publisher_id: hex(&ctx.signer.publisher_id()),
         mldsa_public_key: hex(ctx.signer.mldsa_pubkey()),
@@ -499,16 +735,14 @@ pub fn build_state(ctx: Context, configs: &[FeedConfig]) -> anyhow::Result<AppSt
         });
     }
 
-    let Context { store, signer, .. } = ctx;
+    let Context {
+        store, signer, cg, ..
+    } = ctx;
     // Explicit, because it is the point: past here the process is serving
     // public data and can no longer sign anything.
     drop(signer);
 
-    Ok(AppState {
-        publisher,
-        feeds,
-        store,
-    })
+    Ok(AppState::new(publisher, feeds, store).with_coingecko(cg))
 }
 
 /// Serve until the process is interrupted.
@@ -867,6 +1101,44 @@ mod tests {
         // Still reports the position, so the operator can see it is publishing
         // but behind rather than dead.
         assert_eq!(body["feeds"][0]["seq"], 7);
+    }
+
+    #[test]
+    fn a12_the_upstream_budget_refuses_rather_than_queues() {
+        let b = UpstreamBudget::new(5);
+        assert!(b.take(3));
+        assert!(b.take(2));
+        // Spent. The publisher shares this key, so a scan waits instead of
+        // eating the quota the oracle needs to stay fresh.
+        assert!(!b.take(1));
+        // A request larger than the whole budget can never succeed, and must
+        // not partially consume it either.
+        let b2 = UpstreamBudget::new(5);
+        assert!(!b2.take(6));
+        assert!(b2.take(5));
+    }
+
+    #[tokio::test]
+    async fn a13_scan_validates_before_spending_any_quota() {
+        // Every case here must be refused without an upstream call, so these
+        // run against a state with no CoinGecko client at all.
+        let (_d, state) = fixture();
+        for (uri, want) in [
+            ("/scan", StatusCode::SERVICE_UNAVAILABLE),
+            ("/scan?mints=abc", StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let (status, _) = get(state.clone(), uri).await;
+            assert_eq!(status, want, "{uri}");
+        }
+    }
+
+    #[test]
+    fn a14_csv_parsing_dedupes_and_ignores_blanks() {
+        // A wallet with two accounts of the same mint must not be priced
+        // twice: it would double the upstream cost for one answer.
+        assert_eq!(split_csv("a, b ,a,,b , c"), vec!["a", "b", "c"]);
+        assert!(split_csv("  ,  ,").is_empty());
+        assert!(split_csv("").is_empty());
     }
 
     #[tokio::test]
