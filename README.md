@@ -79,17 +79,19 @@ Permafrost addresses the part of that problem a contract actually can:
 
 | Property | Value |
 |---|---|
-| On-chain verification cost | **34,319 CU** (~2.5% of one instruction's budget) |
+| On-chain verification cost | **34,319 CU** (~2.5% of a transaction's 1.4 M-CU ceiling) |
 | Signature | 849 bytes |
 | Verifying key | 41 bytes |
 | `update_price` transaction | 1,185 / 1,232 bytes |
 | Signatures per key | 1 (key rotates every update) |
 | ML-DSA-65 Rust ↔ browser | byte-identical; 13/13 interop checks |
-| Browser WOTS signer | 39 KB wasm, ~9 ms, byte-identical to native |
+| Browser WOTS signer | 126 KB wasm (58 KB gzipped), **1.87 ms** mean to sign, byte-identical to native |
 | Live on devnet | 5 feeds signed and updated; 37,818 CU per update |
 
 Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).
 The engineering decisions behind them: [`docs/decisions.md`](docs/decisions.md).
+The hackathon write-up, including how each CoinGecko endpoint is used:
+[`docs/submission.md`](docs/submission.md).
 
 ## Layout
 
