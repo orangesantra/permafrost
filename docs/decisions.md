@@ -822,3 +822,65 @@ assumption about the format away from being wrong in the direction that drops
 packets.
 
 63 checks, all passing. 156 across the three frontend scripts.
+
+## D24 — "Superseded" is not "forged", and a suite that waits for luck proves nothing
+
+### The oracle page accused the publisher of forgery for doing its job
+
+The page's strongest check compares an attestation to the feed account it
+should have produced: after an update at position N the program stores
+`seq = N + 1` and the key that payload committed to. The check asserted
+`feed.seq === decoded.seq + 1` and, on anything else, reported **"The signed
+bytes do not match the feed account"** — listing a mismatched key, a differing
+price and a changed timestamp.
+
+That equality is a stronger claim than the one the page can support. It means
+*this attestation is the most recent the chain accepted*, not *the chain
+accepted these bytes*. The publisher records an attestation only after its
+transaction confirms, so between a landed update and its record the account is
+legitimately one position ahead of the newest attestation on offer. The page
+then showed its own oracle failing verification, in a project whose entire
+claim is that you can check the thing yourself.
+
+The honest comparison has three outcomes, not two:
+
+| Account vs `decoded.seq + 1` | Meaning | Reported |
+|---|---|---|
+| equal | the account should describe exactly these bytes | pass, or a real failure if any field differs |
+| ahead | the chain has published past this payload | **superseded** — neutral, not a failure |
+| behind | these bytes claim a position never reached | failure |
+
+`Check` gained a `state` of `pass | fail | stale`, rendered as a dash in muted
+grey rather than an orange cross. `ok` stays false for a superseded check,
+because it genuinely confirmed nothing — but it no longer says the bytes
+disagree, since they do not.
+
+A wrong domain or a wrong feed address is still a failure whatever position the
+account is at, so those two are checked before the position at all.
+
+### The window is real, and it was the suite that found it
+
+`verify:live` reported 1 failure in 3 of 4 consecutive runs, on different feeds
+each time, always with the account exactly one round ahead. Not a rare race: a
+systematic window the suite sampled often because it walks the same five feeds
+at roughly the pace the publisher does.
+
+The suite now re-samples up to three times when it sees a superseded
+comparison, and reports rather than counts one that persists.
+
+### The part worth keeping
+
+Re-sampling made the suite pass five times running — with **zero** re-samples
+needed. The new branch had not executed once. A green suite whose fix never
+ran is the same false confidence as the self-referential total in
+[D22](#d22--the-scanner-reads-two-clusters-and-the-obvious-rpc-call-is-the-wrong-one)
+and the empty-vault `MathOverflow` in
+[D23](#d23--the-vault-page-and-testing-a-one-time-signature-more-than-once):
+three separate times a test has passed for a reason unrelated to the claim it
+stood for.
+
+So the three outcomes are now **constructed** from a real attestation and a
+real account — seq + 1, seq - 1, and the right seq with a changed price — and
+asserted directly, including that a superseded message does not contain the
+words "do not match". Six checks that need no timing luck. `verify:live` went
+from 45 to 51.

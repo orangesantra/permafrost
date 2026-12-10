@@ -82,6 +82,14 @@ export type Check = {
   title: string;
   detail: string;
   ok: boolean;
+  /**
+   * `stale` is not a failure. A check can be unable to reach a verdict without
+   * anything being wrong: an attestation the chain has already published past
+   * cannot be confirmed against *current* account state, because that state
+   * describes a later update. Reporting that as `fail` accuses the publisher of
+   * forgery for doing its job, so the two are distinguished.
+   */
+  state: 'pass' | 'fail' | 'stale';
 };
 
 export type Verification = {
@@ -133,6 +141,7 @@ export function verifyAttestation(input: VerifyInput): Verification {
       ? 'Checked with @noble/post-quantum, an implementation independent of the signer.'
       : 'One changed byte and the signature no longer matches the payload.',
     ok: mldsaOk,
+    state: mldsaOk ? 'pass' : 'fail',
   });
 
   const computedId = hex(keccak_256(pk));
@@ -150,6 +159,7 @@ export function verifyAttestation(input: VerifyInput): Verification {
         ? 'The chain check needs the feed account; the RPC read failed.'
         : `keccak256 of the served ML-DSA key is ${computedId.slice(0, 16)}…, and the feed account stores ${chainId.slice(0, 16)}….`,
     ok: idOk,
+    state: idOk ? 'pass' : 'fail',
   });
 
   let decoded: DecodedPayload | null = null;
@@ -165,27 +175,51 @@ export function verifyAttestation(input: VerifyInput): Verification {
   // program stores seq = N+1 and current_key = the key this payload committed
   // to. If both match, the chain accepted these exact bytes.
   let chainMatch = false;
+  let chainState: Check['state'] = 'fail';
+  let chainTitle = 'The signed bytes do not match the feed account';
   let chainDetail = 'The payload could not be decoded.';
   if (decoded && feed) {
-    // Every field the program stored, not just the rotation. Comparing only
-    // seq and the next key would leave a changed *price* matching, which is
-    // the one thing a forged attestation would change.
+    // These two are never explained by the feed moving on, so they are checked
+    // first: a wrong domain or a wrong feed address is a real failure whatever
+    // position the account is at.
     const domainOk = decoded.domain === DOMAIN_PRICE;
     const feedOk = eq(decoded.feed, b58decode(a.feed));
-    const seqOk = feed.seq === decoded.seq + 1n;
-    const keyOk = hex(decoded.nextKey) === feed.currentKey;
-    const priceOk = decoded.price === feed.price && decoded.expo === feed.expo;
-    const extrasOk =
-      decoded.liquidityUsd === feed.liquidityUsd &&
-      decoded.sourceTs === feed.sourceTs &&
-      decoded.publishTs === feed.publishTs;
-    chainMatch = domainOk && feedOk && seqOk && keyOk && priceOk && extrasOk;
-    chainDetail = chainMatch
-      ? `The feed account stores ${formatPrice(feed.price, feed.expo)} at seq ${feed.seq}, holding the key these bytes committed to — so the program accepted exactly this payload.`
-      : [
-          !domainOk && `domain is ${decoded.domain || 'empty'}`,
-          !feedOk && 'the signed feed address is a different account',
-          !seqOk && `signed seq ${decoded.seq} against on-chain ${feed.seq}`,
+    // After an update at position N the program stores seq = N + 1.
+    const expected = decoded.seq + 1n;
+    if (!domainOk || !feedOk) {
+      chainDetail = [
+        !domainOk && `domain is ${decoded.domain || 'empty'}`,
+        !feedOk && 'the signed feed address is a different account',
+      ]
+        .filter(Boolean)
+        .join('; ');
+    } else if (feed.seq > expected) {
+      // The publisher records an attestation only once its transaction
+      // confirms, so between a landed update and its record the account is a
+      // position ahead of the newest attestation on offer. Nothing is wrong;
+      // this payload simply cannot be checked against state that has moved on.
+      chainState = 'stale';
+      chainTitle = 'This attestation has been superseded';
+      chainDetail = `The account is at seq ${feed.seq}, past the ${expected} these bytes produced, so it now describes a later update and cannot confirm this one. The signature checks above still hold. Reload to compare the newest attestation.`;
+    } else if (feed.seq < expected) {
+      chainDetail = `the account is at seq ${feed.seq}, behind the ${expected} these bytes claim to have produced, so the program never accepted them`;
+    } else {
+      // Every field the program stored, not just the rotation. Comparing only
+      // seq and the next key would leave a changed *price* matching, which is
+      // the one thing a forged attestation would change.
+      const keyOk = hex(decoded.nextKey) === feed.currentKey;
+      const priceOk = decoded.price === feed.price && decoded.expo === feed.expo;
+      const extrasOk =
+        decoded.liquidityUsd === feed.liquidityUsd &&
+        decoded.sourceTs === feed.sourceTs &&
+        decoded.publishTs === feed.publishTs;
+      chainMatch = keyOk && priceOk && extrasOk;
+      if (chainMatch) {
+        chainState = 'pass';
+        chainTitle = 'The signed bytes are what the program accepted';
+        chainDetail = `The feed account stores ${formatPrice(feed.price, feed.expo)} at seq ${feed.seq}, holding the key these bytes committed to — so the program accepted exactly this payload.`;
+      } else {
+        chainDetail = [
           !keyOk && 'the committed next key is not the one stored',
           !priceOk &&
             `the signed price is ${formatPrice(decoded.price, decoded.expo)} but the account stores ${formatPrice(feed.price, feed.expo)}`,
@@ -193,16 +227,17 @@ export function verifyAttestation(input: VerifyInput): Verification {
         ]
           .filter(Boolean)
           .join('; ');
+      }
+    }
   } else if (decoded && !feed) {
     chainDetail = 'The chain check needs the feed account; the RPC read failed.';
   }
   checks.push({
     id: 'chain',
-    title: chainMatch
-      ? 'The signed bytes are what the program accepted'
-      : 'The signed bytes do not match the feed account',
+    title: chainTitle,
     detail: chainDetail,
     ok: chainMatch,
+    state: chainState,
   });
 
   if (wotsVerify && signingKeyHex && digest) {
@@ -224,6 +259,7 @@ export function verifyAttestation(input: VerifyInput): Verification {
           ? 'Recomputed against the one-time key the previous update committed to — the same check the program runs.'
           : 'The signature does not cover this digest, so the program would reject it too.'),
       ok: wotsOk,
+      state: wotsOk ? 'pass' : 'fail',
     });
   }
 

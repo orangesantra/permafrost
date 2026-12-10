@@ -54,29 +54,76 @@ console.log(
   `publisher ${publisher.publisher_id.slice(0, 12)}…, ${feeds.length} feeds\n`,
 );
 
-for (const feed of feeds) {
-  console.log(feed.label);
+/**
+ * Fetch an attestation and the account it should describe, close enough
+ * together to compare.
+ *
+ * A retry is needed because the publisher records an attestation only after
+ * its transaction confirms: in the window between those two the account is a
+ * position ahead of the newest attestation on offer, and nothing is wrong.
+ * Sampling again picks up the record. This is a real window, not a
+ * theoretical one -- before the retry existed, three of four runs reported a
+ * mismatch here.
+ */
+async function sample(slug: string, attempts = 3) {
+  let last!: Awaited<ReturnType<typeof once>>;
+  for (let i = 0; i < attempts; i++) {
+    last = await once(slug);
+    if (last.verification.checks.find((c) => c.id === 'chain')?.state !== 'stale') {
+      return { ...last, retries: i };
+    }
+  }
+  return { ...last, retries: attempts };
+}
+
+async function once(slug: string) {
   const [attestation, recent] = await Promise.all([
-    api.latest(feed.slug),
-    api.history(feed.slug, 2, true),
+    api.latest(slug),
+    api.history(slug, 2, true),
   ]);
   const chainFeed = await readFeed(attestation.feed);
-  check(`${feed.label}: feed account read from devnet`, chainFeed !== null);
-
   // The key that signed this update is the one the previous update committed
   // to; the chain has already rotated past it.
   const previous = recent.points[1]?.payload_hex;
   const signingKeyHex = previous
     ? hex(decodePayload(unhex(previous)).nextKey)
     : undefined;
-
-  const good = verifyAttestation({
+  return {
     attestation,
-    feed: chainFeed,
+    chainFeed,
     signingKeyHex,
-    wotsVerify,
-  });
-  for (const c of good.checks) check(`${feed.label}: ${c.id}`, c.ok, c.detail);
+    verification: verifyAttestation({
+      attestation,
+      feed: chainFeed,
+      signingKeyHex,
+      wotsVerify,
+    }),
+  };
+}
+
+for (const feed of feeds) {
+  console.log(feed.label);
+  const { attestation, chainFeed, signingKeyHex, verification: good, retries } =
+    await sample(feed.slug);
+  check(`${feed.label}: feed account read from devnet`, chainFeed !== null);
+  if (retries) {
+    console.log(
+      `  note the account was ahead of the newest attestation; re-sampled ${retries}x`,
+    );
+  }
+
+  const chain = good.checks.find((c) => c.id === 'chain');
+  if (chain?.state === 'stale') {
+    // Still superseded after three samples. That is the publisher outpacing
+    // the reader, not a verification failure, so it is reported rather than
+    // counted either way.
+    console.log(`  note ${feed.label}: chain comparison skipped -- ${chain.detail}`);
+    for (const c of good.checks) {
+      if (c.id !== 'chain') check(`${feed.label}: ${c.id}`, c.ok, c.detail);
+    }
+  } else {
+    for (const c of good.checks) check(`${feed.label}: ${c.id}`, c.ok, c.detail);
+  }
 
   const tampered = verifyAttestation({
     attestation,
@@ -101,6 +148,69 @@ for (const feed of feeds) {
     `${feed.label}: the publisher identity is unaffected by the payload`,
     ok('publisher') === true,
   );
+  console.log('');
+}
+
+// The three ways the chain comparison can land, forced rather than waited for.
+//
+// The real distinction -- superseded is not a mismatch -- only shows up when
+// the publisher lands an update between the two reads above, which is luck. A
+// suite that waits for luck proves nothing on the runs where luck does not
+// arrive, so the states are constructed here from a real attestation and a
+// real account.
+console.log('Chain comparison states, forced');
+{
+  const { attestation, chainFeed, signingKeyHex } = await once(feeds[0]!.slug);
+  if (!chainFeed) {
+    check('forced states: feed account available', false, 'RPC read failed');
+  } else {
+    const state = (feed: typeof chainFeed) =>
+      verifyAttestation({ attestation, feed, signingKeyHex, wotsVerify }).checks.find(
+        (c) => c.id === 'chain',
+      );
+
+    const current = state(chainFeed);
+    check(
+      'an account at the position these bytes produced is a match',
+      current?.state === 'pass',
+      `got ${current?.state}: ${current?.detail}`,
+    );
+
+    // One position further on: what the page sees between a landed update and
+    // the publisher recording its attestation.
+    const ahead = state({ ...chainFeed, seq: chainFeed.seq + 1n });
+    check(
+      'an account one position ahead is superseded, not a mismatch',
+      ahead?.state === 'stale',
+      `got ${ahead?.state}: ${ahead?.detail}`,
+    );
+    check(
+      'and a superseded comparison does not claim to have confirmed anything',
+      ahead?.ok === false,
+    );
+    check(
+      'and it says so without accusing the publisher',
+      ahead?.title === 'This attestation has been superseded' &&
+        !/do not match/.test(ahead?.detail ?? ''),
+      ahead?.title,
+    );
+
+    // Behind: these bytes claim a position the account never reached.
+    const behind = state({ ...chainFeed, seq: chainFeed.seq - 1n });
+    check(
+      'an account behind these bytes is a real failure',
+      behind?.state === 'fail',
+      `got ${behind?.state}: ${behind?.detail}`,
+    );
+
+    // At the right position with the wrong price: the case that must stay red.
+    const wrongPrice = state({ ...chainFeed, price: chainFeed.price + 1n });
+    check(
+      'the right position with a different price is still a failure',
+      wrongPrice?.state === 'fail' && /signed price/.test(wrongPrice.detail),
+      `got ${wrongPrice?.state}: ${wrongPrice?.detail}`,
+    );
+  }
   console.log('');
 }
 

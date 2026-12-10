@@ -170,13 +170,66 @@ anchor build && cargo test -p permafrost --test test_feed -- --nocapture
 ## Pending measurements
 
 - [x] `update_price` CU under Anchor — **37,816 CU**, F8 passing
-- [ ] `withdraw_pq` and `lockdown` CU — V10
-- [ ] End-to-end publish latency (CoinGecko fetch → confirmed) — §7.2 step 10
-- [ ] WASM signing time in the browser
+- [x] `withdraw_pq` and `lockdown` CU — **38,404** and **37,454**, V10
+- [x] End-to-end publish latency (CoinGecko fetch → confirmed) — **2.8–3.6 s**
+- [x] WASM signing time — below, on the node target rather than in a browser
+- [ ] WASM signing time measured inside a real browser
+
+## WASM signing cost (node target, 2026-12-10)
+
+Measured on `app/.wasm-node`, built from the same crate as the browser bundle;
+`./pq-wasm/run.sh` holds every deterministic export byte-identical across
+wasm32 and native, so the work being timed is the same work. A browser adds its
+own JIT and startup, so treat these as a floor, not a substitute for the
+browser number still listed above.
+
+| Operation | Time |
+|---|---|
+| `keccak256` | 0.01 ms |
+| `vault_domain` | 0.01 ms |
+| `recovery_phrase_to_seed` (24 words) | 0.06 ms |
+| `wots_verify` | 0.20 ms |
+| `vault_key_at` | 0.50 ms |
+| `sign_lockdown_json` | 1.50 ms |
+| `sign_withdraw_sol_json` | 1.87 ms mean |
+
+Signing is the only one with a tail worth reporting, because its cost is a
+**variable salt search** — the DKKW25 target-sum construction retries until the
+digest's checksum lands in range. Over 300 signatures:
+
+| | Time | Salt trials |
+|---|---|---|
+| mean | 1.87 ms | 129 |
+| median | 1.68 ms | 90 |
+| p95 | 3.34 ms | 377 |
+| max | 8.47 ms | 955 |
+
+None of the 300 exceeded the 4,096-trial cap; the worst leaves **4.3× headroom**.
+The devnet lifecycle's trials of 29, 71 and 273 sit inside this distribution, so
+they were ordinary draws rather than luck.
+
+Signing a withdrawal in the browser therefore costs single-digit milliseconds,
+and the cap is not a practical risk. The same run re-confirms the primitive
+sizes independently of the Rust tests: signature **849 B**, verifying key
+**41 B**, canonical vault message **186 B**, and
+`digest == keccak256(message)`.
 
 ## Test status
 
-`cargo test -p permafrost --test test_feed` — 5 passed, 0 failed.
+`cargo test --workspace` — **61 passed, 0 failed**, 2026-12-10.
+
+| Target | Count |
+|---|---|
+| `permafrost` unit (`src/lib.rs`) | 2 |
+| `permafrost` `tests/test_feed.rs` | 5 |
+| `permafrost` `tests/test_vault.rs` | 17 |
+| `pq-core` unit (`src/lib.rs`) | 19 |
+| `pq-core` `tests/usd_math.rs` | 8 |
+| `pq-core` `tests/kdf_signing.rs` | 5 |
+| `pq-core` `tests/interop_vectors.rs` | 4 |
+| `pq-core` doctest | 1 |
+
+### Feed (`tests/test_feed.rs`)
 
 | Test | Proves |
 |---|---|
@@ -186,14 +239,57 @@ anchor build && cargo test -p permafrost --test test_feed -- --nocapture
 | F4 | A spent key cannot authorise the next position (`InvalidSignature`) |
 | F8 | Transaction fits the 1,232-byte packet; CU recorded |
 
-`pq-core` — **24 passing**: 15 unit, 8 integration, 1 doctest.
+### Vault (`tests/test_vault.rs`)
+
+| Test | Proves |
+|---|---|
+| V1 | Open, deposit and `withdraw_pq` rotate the key; a spent position cannot be replayed |
+| V2 | A signature is bound to its amount, its destination and its position — three separate refusals |
+| V3 | The USD cap holds within a day and the window resets on the next |
+| V4 | A stale feed cannot authorise a withdrawal, and a substituted feed account is refused |
+| V5 | A non-owner signer is refused on the Ed25519 path |
+| V6 | Lockdown disables Ed25519 but not the PQ path, and a withdrawal signature cannot be replayed as a lockdown |
+| V7 | A withdrawal below the rent floor is refused; zero amounts are refused on both paths |
+| V8 | One lamport still costs the daily allowance something |
+| V9 | A different policy derives a different address |
+| V10 | CU and transaction sizes, asserted against 1,232 bytes |
+
+### `pq-core`
 
 | Test group | Proves |
 |---|---|
-| `u2_*` (9) | Decimal price parsing, incl. real 45-digit CoinGecko strings |
+| `u2_*` | Decimal price parsing, incl. real 45-digit CoinGecko strings |
+| `m1`-`m8` | USD-per-lamport arithmetic: rounding is always up, no overflow at the extremes, monotonic in the amount |
 | `k1`-`k6` | Key material is deterministic, and domain-separated by feed and position |
 | `s1`-`s5` | Derived material signs and verifies; signing is byte-identical on retry; positions are isolated |
 | `i1`-`i3` | Frozen cross-language vectors: `publisher_id`, its sensitivity to every key byte, and the full canonical `PriceUpdate` encoding |
+
+### Frontend and devnet suites
+
+Outside `cargo test`, because they need a live RPC and a live API. **171 checks**,
+all green on 2026-12-10:
+
+| Suite | Checks | Proves |
+|---|---|---|
+| `npm run verify:live` | 51 | The oracle page's reads and in-browser verification against devnet, plus the three chain-comparison outcomes forced rather than waited for |
+| `npm run verify:scan` | 48 | Integer money arithmetic, and the 72-byte token-account slice against `jsonParsed` |
+| `npm run verify:vault` | 72 | Wallet shapes, wire-format byte equality, and every vault instruction by `simulateTransaction` — including each refusal by its specific error code |
+
+`verify:vault` needs a fee payer to simulate against:
+
+```sh
+VERIFY_FEE_PAYER=$(solana-keygen pubkey keys/relayer.json) npm run verify:vault
+```
+
+Without it the devnet half is skipped and the suite reports **48 of 72** with a
+note saying so. It simulates and never sends, which is what makes it
+repeatable: a one-time key survives a simulation, so the negative cases can run
+again.
+
+`withdraw_pq` costs **38,552 CU** under devnet simulation against V10's
+**38,404** in LiteSVM; the difference is the ComputeBudget instruction a real
+submission carries. The frontend quotes the devnet figure, since that is what a
+user's transaction will cost.
 
 ## Gate G2 — ML-DSA-65 interop (`./gates/g2-mldsa/run.sh`)
 

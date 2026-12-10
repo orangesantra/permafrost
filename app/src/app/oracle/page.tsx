@@ -23,6 +23,7 @@ import {
   decodePayload,
   formatPrice,
   verifyAttestation,
+  type Check,
   type Verification,
 } from '@/lib/attestation';
 import { explorerTx, readFeed, type Feed } from '@/lib/chain';
@@ -46,7 +47,47 @@ type Loaded = {
   feedError?: string;
 };
 
-function Badge({ ok, children }: { ok: boolean; children: React.ReactNode }) {
+function Badge({
+  ok,
+  state,
+  children,
+}: {
+  ok: boolean;
+  state?: Check['state'];
+  children: React.ReactNode;
+}) {
+  if (state === 'stale') {
+    return (
+      <span
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '4px 10px',
+          borderRadius: 999,
+          background: 'rgba(255,255,255,0.06)',
+          color: 'var(--muted)',
+          fontSize: 13,
+          fontWeight: 600,
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+          <path
+            d="M3.5 7h7"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+        {children}
+      </span>
+    );
+  }
+  return BadgeInner({ ok, children });
+}
+
+function BadgeInner({ ok, children }: { ok: boolean; children: React.ReactNode }) {
   return (
     <span
       style={{
@@ -87,13 +128,16 @@ function Badge({ ok, children }: { ok: boolean; children: React.ReactNode }) {
 
 function CheckRow({
   ok,
+  state,
   title,
   detail,
 }: {
   ok: boolean;
+  state?: Check['state'];
   title: string;
   detail: string;
 }) {
+  const stale = state === 'stale';
   return (
     <li style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
       <svg
@@ -101,17 +145,31 @@ function CheckRow({
         height="26"
         viewBox="0 0 26 26"
         role="img"
-        aria-label={ok ? 'Passed' : 'Failed'}
+        aria-label={stale ? 'Superseded' : ok ? 'Passed' : 'Failed'}
         style={{ flex: 'none' }}
       >
         <circle
           cx="13"
           cy="13"
           r="12"
-          fill={ok ? 'rgba(125,240,255,0.16)' : 'rgba(255,138,92,0.18)'}
-          stroke={ok ? 'var(--cyan)' : 'var(--warn)'}
+          fill={
+            stale
+              ? 'rgba(255,255,255,0.06)'
+              : ok
+                ? 'rgba(125,240,255,0.16)'
+                : 'rgba(255,138,92,0.18)'
+          }
+          stroke={stale ? 'var(--muted)' : ok ? 'var(--cyan)' : 'var(--warn)'}
         />
-        {ok ? (
+        {stale ? (
+          <path
+            d="M8 13h10"
+            fill="none"
+            stroke="var(--muted)"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+        ) : ok ? (
           <path
             d="M8 13.5l3.4 3.4L18 10"
             fill="none"
@@ -551,6 +609,9 @@ export default function OraclePage() {
                       ok={
                         verification.checks.find((c) => c.id === 'chain')?.ok ??
                         false
+                      }
+                      state={
+                        verification.checks.find((c) => c.id === 'chain')?.state
                       }
                     >
                       WOTS on-chain
