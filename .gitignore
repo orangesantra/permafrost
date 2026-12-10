@@ -38,3 +38,6 @@ app/tsconfig.tsbuildinfo
 # Built wasm, copied in by `npm run wasm` / `npm run wasm:node`.
 app/public/pq/
 app/.wasm-node/
+
+# scripts/demo.sh writes one log per service here.
+.demo-logs/

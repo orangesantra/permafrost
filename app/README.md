@@ -5,6 +5,9 @@ Next.js 15, app router. Three pages, all wired end to end: the exposure scanner
 
 ## Run it
 
+`../scripts/demo.sh` does all of the below, from the repo root, and waits for
+the oracle to be fresh before telling you it is ready. By hand:
+
 ```sh
 cp .env.local.example .env.local      # API base, devnet RPC, program id
 npm install
@@ -12,11 +15,13 @@ npm run wasm                          # build pq-wasm and copy it into public/pq
 npm run dev
 ```
 
-Both wired pages need the publisher API running. It reads `feeds.toml` by a path
-relative to the repo root, so start it from there:
+Every page needs the publisher API running, and `/oracle` needs the signing loop
+too or the feeds go stale within three minutes. Both read `feeds.toml` by a path
+relative to the repo root, so start them from there:
 
 ```sh
 cargo run --manifest-path services/oracle-publisher/Cargo.toml -- serve
+cargo run --manifest-path services/oracle-publisher/Cargo.toml -- run
 ```
 
 For the scanner, set `NEXT_PUBLIC_SCAN_RPC_URL` to a **mainnet** endpoint. The

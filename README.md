@@ -12,6 +12,34 @@ USD-capped hot path.
 > Program: [`D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD`](https://explorer.solana.com/address/D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD?cluster=devnet)
 > on devnet, IDL published on-chain.
 
+## Three minutes
+
+```sh
+cp .env.example .env     # CoinGecko key, devnet RPC, two 32-byte seeds
+./scripts/demo.sh
+```
+
+That builds the publisher, starts the signing loop, the attestation API and the
+frontend, waits until every feed is inside the staleness bound the program
+itself enforces, and prints the URLs. Ctrl-C stops what it started. Anything
+already running is reused rather than duplicated — two publishers sharing one
+Winternitz seed would sign twice at the same key position, which is the only
+unrecoverable mistake here.
+
+Then, in order:
+
+1. **`/oracle`** — pick a feed and press Verify. Both signatures are checked in
+   the browser: the ML-DSA-65 attestation, and the Winternitz signature the
+   program verified on-chain, by WASM built from the same Rust. `seq` advances
+   by one each round; that is a one-time key being retired.
+2. **`/`** — paste any wallet. Every token priced through CoinGecko and totalled
+   in integers: what a quantum attack on Ed25519 would be worth against that
+   address today.
+3. **`/vault`** — create one, keep the 24 words, deposit, then spend the same
+   SOL two ways: the Ed25519 hot key under its USD-per-day cap, and a Winternitz
+   signature derived from the phrase. Lock down makes the vault PQ-only, and it
+   is one-way.
+
 ## Why
 
 Every Solana address *is* an Ed25519 public key, so every wallet's public key is
