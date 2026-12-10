@@ -58,7 +58,7 @@ cargo test -p pq-core                           # layout and price-parser tests
 cargo test -p permafrost --test test_feed -- --nocapture   # feed tests + measurements
 cargo fmt && cargo clippy -- -D warnings
 
-cd services/oracle-publisher && cargo run -- serve   # HTTP API, API_BIND=127.0.0.1:8080
+cargo run --manifest-path services/oracle-publisher/Cargo.toml -- serve  # HTTP API
 ./pq-wasm/run.sh                                # build + gate the browser package
 ```
 
@@ -67,10 +67,38 @@ The API serves `/feeds`, `/feeds/{address|slug}/latest`,
 `/scan?mints=<csv>&ids=<csv>`. It makes **no Solana RPC call**: the browser
 reads price, `seq` and `current_key` from the feed account itself, and the API
 supplies only what cannot fit on chain — the ML-DSA attestation and the history.
-`/scan` is the CoinGecko proxy, so the key never reaches the browser
+`/scan` is the CoinGecko proxy, so the key never reaches the browser. Run it
+from the repo root — it reads `services/oracle-publisher/feeds.toml` by a path
+relative to the root, and `cd`-ing in first fails on a missing file
 (`docs/decisions.md` D18, D20).
 
 Run before finishing any task: `cargo fmt && cargo clippy -- -D warnings && cargo test && anchor build`.
+
+## The frontend
+
+`app/` is Next.js 15, app router, inline styles over the tokens in
+`globals.css`. `/` (scanner) and `/oracle` are wired end to end; `/vault` is a
+placeholder. `app/README.md` has the detail; the rules that matter here:
+
+```sh
+cd app && npm run typecheck && npm run build   # the gates; there is no eslint config
+npm run verify:live     # the oracle page's own checks, against live data
+npm run verify:scan     # the scanner's arithmetic and both of its data sources
+npm run wasm            # rebuild pq-wasm into public/pq/
+```
+
+Both verify scripts **import what the page runs** — `verifyAttestation`,
+`buildRows` — rather than re-implementing it. Keep it that way: a check that
+re-derives its subject agrees with itself whatever either one does, which is how
+D21 and D22 each nearly shipped a green badge over a wrong number.
+
+Two clusters, deliberately: the program is on devnet, and the scanner reads
+wallet balances from **mainnet**, because CoinGecko prices mainnet mints. So
+`rpc()` in `src/lib/chain.ts` takes its endpoint as a parameter. Do not collapse
+them back into one constant.
+
+Never use `jsonParsed` for `getTokenAccountsByOwner`. It returns *nothing* on
+wallets with a few thousand token accounts. See D22.
 
 ## Deploying
 
@@ -122,7 +150,7 @@ A third gate checks the running service rather than a layout. It uses
 reviewer who does not trust the repo can run:
 
 ```sh
-cd services/oracle-publisher && cargo run -- serve   # API_BIND, default 127.0.0.1:8080
+cargo run --manifest-path services/oracle-publisher/Cargo.toml -- serve  # API_BIND, default 127.0.0.1:8080
 cd tools/verify-attestation && npm install && node verify-attestation.mjs http://127.0.0.1:8080
 ```
 

@@ -6,11 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "wasm": "bash ../pq-wasm/run.sh && node scripts/copy-wasm.mjs",
     "verify:live": "node --env-file-if-exists=.env.local --import tsx scripts/verify-live.mts",
-    "wasm:node": "cd ../pq-wasm && wasm-pack build --target nodejs --out-dir ../app/.wasm-node --out-name pq_wasm --release"
+    "wasm:node": "cd ../pq-wasm && wasm-pack build --target nodejs --out-dir ../app/.wasm-node --out-name pq_wasm --release",
+    "verify:scan": "node --env-file-if-exists=.env.local --import tsx scripts/verify-scan.mts"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",

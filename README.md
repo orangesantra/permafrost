@@ -36,6 +36,13 @@ Permafrost addresses the part of that problem a contract actually can:
   vault funds, because the signed message binds amount, destination and the next
   key.
 - Validator consensus uses Ed25519. Out of scope.
+- The scanner reads balances from **mainnet**, because that is where the prices
+  it needs exist; the program, the feeds and the vaults are on **devnet**. The
+  footer on each page says which.
+- `/vault` has no UI yet — the page says so rather than pretending. The vault
+  itself works: the publisher's `vault` subcommand exercises the whole lifecycle
+  on devnet, and `pq-wasm` is the browser's half of it, gated byte-for-byte
+  against the native build.
 - The Winternitz implementation is **unaudited**, by its own README.
 
 ## Measured properties

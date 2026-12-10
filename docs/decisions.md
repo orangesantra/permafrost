@@ -624,3 +624,89 @@ claims. 45 of 45 after the fix, across all five feeds.
 
 Worth recording because the honest path was green throughout. Only testing the
 *dishonest* path found it — a verifier that cannot fail is not a verifier.
+
+---
+
+## D22 — The scanner reads two clusters, and the obvious RPC call is the wrong one
+
+### Balances come from mainnet, prices from the API, program stays on devnet
+
+The scanner's job is to put a dollar figure on what one Ed25519 key controls.
+That figure needs prices, CoinGecko prices **mainnet** mints, and the program is
+deployed to devnet. A scanner pointed at devnet would price every holding at
+nothing — strictly worse than reporting nothing at all, because it looks like an
+answer.
+
+So `rpc()` in `app/src/lib/chain.ts` takes the endpoint as a parameter rather
+than reading a constant: feeds and vaults from devnet, wallet balances from
+mainnet via `NEXT_PUBLIC_SCAN_RPC_URL`. The footer names which cluster each
+number came from, so nobody reads the vault as live on mainnet.
+
+The public endpoint is the default and answers a few requests before returning
+`403 Access forbidden`. The page translates that into a sentence naming the
+setting to change, because a bare 403 looks like a bug in the page.
+
+### `jsonParsed` loses the wallets that matter most
+
+`getTokenAccountsByOwner` with `encoding: jsonParsed` is the call every tutorial
+uses. On a wallet with a few thousand token accounts the response is large
+enough that the RPC refuses it outright — `IMAX response size limit exceeded` —
+and returns **nothing**. Not a truncated list: no list.
+
+Measured on a 2,421-account wallet: `jsonParsed` failed, and `base64` with
+`dataSlice: {offset: 0, length: 72}` returned all 2,421. An SPL token account
+holds its mint at offset 0 and its amount at 64, and Token-2022 accounts share
+that layout before their extensions, so 72 bytes is the whole of what a scanner
+needs.
+
+The cost is `decimals`, which lives on the mint account. `readMintDecimals`
+reads it from the chain — offset 44 of an SPL Mint, after the 36-byte authority
+option and the 8-byte supply — in batches of 100 mints, five requests at a time.
+A 2,620-mint wallet resolves in about 4 s.
+
+Taking `decimals` from CoinGecko's metadata instead would have been less code
+and two kinds of worse: it has no answer for an unpriced mint, and a
+disagreement would shift every value in the table by a power of ten.
+`verify:scan` now asserts the two agree wherever both know — 15 mints on the
+example wallet.
+
+### Integer arithmetic, for a narrower reason than the oracle's
+
+`crates/pq-core` forbids `f64` because a signed price must be reproducible.
+These figures are only displayed, so that rule does not strictly apply, and the
+first version of the test claimed floats would get a long-tail holding wrong.
+They do not. For an ordinary wallet a double agrees exactly.
+
+What is true is narrower and still decisive. `number` holds integers exactly to
+2^53: a raw balance passes that at ten million units of a nine-decimal token,
+and a micro-dollar total passes it at about $9.01bn, where a double is off by
+thousands of micro-dollars. `lib/money.ts` is `bigint` so that nothing has to
+know where the line is. The test now asserts those two boundaries by name
+instead of a general claim about floating point — a test that asserts something
+flattering and untrue is worth less than no test.
+
+A hand-computed expectation in that test was also simply wrong: 3,102.917104
+SPCX at $138.427283 is $429,528.384080948432, not the $429,527.46 I multiplied
+out. The code was right and the test was wrong, which is the better way round,
+but only because something checked.
+
+### `buildRows` lives in a lib, not in the component
+
+The row list and the total started inside `page.tsx`, which meant the
+verification script re-derived them — the D21 mistake, one layer up: a check
+that re-implements its subject agrees with itself whatever either one does.
+They moved to `lib/exposure.ts`, and `verify:scan` calls what the browser calls.
+
+That bought the two checks that bite. Building rows from an **empty** price map
+must total `$0.00` with every row marked unpriced — a scanner that invents a
+number when pricing fails is worse than one that fails visibly. And halving
+every price must halve the total, which proves the figure on screen depends on
+the price that was served. Halving a decimal is exact: multiply the mantissa by
+five, drop the exponent one place.
+
+`not-attempted` is a third pricing state beside `none`. A holding past the
+60-mint cap is not unpriced — nothing asked. Labelling it "no price" would claim
+CoinGecko answered when it was never consulted.
+
+48 checks, all passing, on a wallet holding SOL, USDC, RENDER, SPCX and four
+tokenised equities — 17 rows, 14 priced, one deliberately unpriceable.
