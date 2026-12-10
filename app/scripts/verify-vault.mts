@@ -22,7 +22,8 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { getAccount } from '../src/lib/chain.js';
+import { getAccount, readFeed } from '../src/lib/chain.js';
+import type { PqWasm } from '../src/lib/pq.js';
 import { PROGRAM_ID, RPC_URL } from '../src/lib/env.js';
 import { hex, unhex } from '../src/lib/hex.js';
 import { formatSol, formatUsdE6, parseSol, parseUsd } from '../src/lib/money.js';
@@ -72,6 +73,8 @@ const check = (name: string, ok: boolean, detail = '') => {
 const PROGRAM_ERROR = {
   InvalidSeq: 6000,
   InvalidSignature: 6001,
+  DailyLimitExceeded: 6013,
+  StalePrice: 6014,
   RentFloor: 6015,
   MathOverflow: 6016,
 } as const;
@@ -105,33 +108,7 @@ if (!existsSync(nodePkg)) {
   );
   process.exit(1);
 }
-type Pq = {
-  generate_recovery_phrase: () => string;
-  recovery_phrase_to_seed: (phrase: string) => string;
-  vault_domain: (label: string) => string;
-  vault_key_at: (seed: string, domain: string, seq: string) => string;
-  vault_seed_hash: (k: string, o: string, f: string, l: string) => string;
-  vault_seed_prefix: () => string;
-  sign_withdraw_sol_json: (
-    seed: string,
-    domain: string,
-    programId: string,
-    vault: string,
-    seq: string,
-    amount: string,
-    destination: string,
-  ) => string;
-  sign_lockdown_json: (
-    seed: string,
-    domain: string,
-    programId: string,
-    vault: string,
-    seq: string,
-  ) => string;
-  wots_verify: (key: string, digest: string, sig: string) => boolean;
-  keccak256: (dataHex: string) => string;
-};
-const pq = require(nodePkg) as Pq;
+const pq = require(nodePkg) as PqWasm;
 
 type Signed = {
   verifying_key: string;
@@ -319,7 +296,7 @@ console.log('\ninstruction encoding');
       ], open),
     ]],
   ] as const) {
-    const { size } = await buildTransaction(ixs, payer, blockhash);
+    const { size } = await buildTransaction([...ixs], payer, blockhash);
     sizes[name] = size;
     check(`${name} fits in a packet`, size <= MAX_TX_BYTES, `${size} B`);
   }
@@ -381,6 +358,9 @@ if (!feePayer) {
     check(`the derived key matches the vault at seq ${vault.seq}`,
       derived === vault.currentKey,
       `derived ${derived.slice(0, 12)}… vs chain ${vault.currentKey.slice(0, 12)}…`);
+
+    const pricingFeed = await readFeed(vault.feed);
+    check('the pricing feed reads from devnet', pricingFeed !== null, vault.feed);
 
     const vaultHex = await addressToHex(vaultAddress);
     const programHex = await addressToHex(PROGRAM_ID);
@@ -528,16 +508,52 @@ if (!feePayer) {
         ),
       );
       const logs = (result.logs ?? []).join('\n');
-      const decoded = /Instruction: WithdrawEd25519/.test(logs);
-      check('withdraw_ed25519 reaches the program', decoded, logs.slice(-200));
-      if (result.err === null) {
-        console.log('  the hot path is open: the feed is fresh');
-        check('a fresh feed lets the capped path through', true);
+      check('withdraw_ed25519 reaches the program',
+        /Instruction: WithdrawEd25519/.test(logs), logs.slice(-200));
+
+      if (errorCode(result) === PROGRAM_ERROR.StalePrice) {
+        // Correct behaviour, and the branch the design is proudest of: the cap
+        // is only as good as the price behind it, so the hot path closes when
+        // the oracle stops while the PQ path above keeps working. But it means
+        // the cap itself cannot be tested, so say so instead of passing.
+        console.log(
+          '  the hot path is closed: the feed is stale, so the cap tests below\n' +
+            '  cannot run. Publish once and re-run:\n' +
+            '    cargo run --manifest-path services/oracle-publisher/Cargo.toml -- run --once',
+        );
+        check('a stale feed closes the hot path, as designed', true);
       } else {
-        check('a stale feed closes the hot path, as designed',
-          /StalePrice|custom program error: 0x177c|custom program error/.test(logs),
-          logs.slice(-240));
-        console.log('  the hot path is closed: the feed is stale (publisher not running)');
+        check('a fresh feed lets the capped path through', result.err === null,
+          JSON.stringify(result.err));
+
+        // The cap is the vault's entire claim, so test it refusing. The
+        // program checks the allowance *before* the rent floor, so an amount
+        // the vault does not even hold still exercises the cap and not the
+        // balance.
+        const overCap = 5_000_000_000n; // 5 SOL, far past $100/day
+        const predicted = BigInt(
+          pq.usd_e6_for_lamports(
+            overCap.toString(),
+            (pricingFeed?.price ?? 0n).toString(),
+            pricingFeed?.expo ?? 0,
+          ),
+        );
+        check('the page predicts this is over the allowance',
+          predicted > remainingUsdE6(vault, Math.floor(Date.now() / 1000)),
+          `${formatUsdE6(predicted)} vs ${formatUsdE6(remainingUsdE6(vault, Math.floor(Date.now() / 1000)))} left`);
+
+        const refused = await simulatePrepared(
+          await prepareWithdrawEd25519(
+            PROGRAM_ID, vault, vaultAddress, overCap, feePayer, blockhash,
+          ),
+        );
+        check('and the program refuses it with DailyLimitExceeded',
+          errorCode(refused) === PROGRAM_ERROR.DailyLimitExceeded,
+          `error ${errorCode(refused)}, wanted ${PROGRAM_ERROR.DailyLimitExceeded}`);
+        console.log(
+          `  the cap holds: ${formatUsdE6(predicted)} of SOL refused against a ` +
+            `${formatUsdE6(vault.dailyLimitUsdE6)} daily allowance`,
+        );
       }
     }
   }
