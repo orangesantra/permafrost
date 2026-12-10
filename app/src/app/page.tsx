@@ -34,7 +34,7 @@ import {
   type ExposureRow,
 } from '@/lib/exposure';
 import { short } from '@/lib/hex';
-import { formatAmount, formatUsd } from '@/lib/money';
+import { formatAmount, formatSol, formatUsd } from '@/lib/money';
 import { connectWallet, injectedWallet, reconnectWallet } from '@/lib/wallet';
 
 /**
@@ -257,7 +257,7 @@ export default function ScannerPage() {
 
   const total = totalMicros(rows);
   const priced = pricedCount(rows);
-  const solAmount = scan ? formatAmount(scan.lamports, 9) : '0';
+  const solAmount = scan ? formatSol(scan.lamports) : '0';
   const remaining = scan ? scan.holdings.length - scan.attempted : 0;
 
   return (

@@ -106,3 +106,46 @@ export function formatAmount(amountRaw: bigint, decimals: number): string {
   const shown = frac.slice(0, 6).replace(/0+$/, '');
   return shown ? `${groups(whole.toString())}.${shown}` : groups(whole.toString());
 }
+
+// ---------------------------------------------------------------------------
+// SOL and the vault's USD cap
+//
+// Here rather than in `vaultFlow.ts` so a page that only formats an amount does
+// not pull in the transaction builder, and with it web3.js and the Buffer shim.
+// ---------------------------------------------------------------------------
+
+/** Lamports from a SOL string, exactly — `vault_cli::parse_sol` in TypeScript. */
+export function parseSol(text: string): bigint {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d{0,9})?$/.test(trimmed)) {
+    throw new Error('Enter SOL with at most 9 decimal places.');
+  }
+  const [whole, frac = ''] = trimmed.split('.');
+  return BigInt(whole) * 1_000_000_000n + BigInt(frac.padEnd(9, '0') || '0');
+}
+
+/** USD x 1e6 from a USD string, exactly. */
+export function parseUsd(text: string): bigint {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d{0,6})?$/.test(trimmed)) {
+    throw new Error('Enter USD with at most 6 decimal places.');
+  }
+  const [whole, frac = ''] = trimmed.split('.');
+  return BigInt(whole) * 1_000_000n + BigInt(frac.padEnd(6, '0') || '0');
+}
+
+/** Lamports as SOL, trimmed. */
+export function formatSol(lamports: bigint): string {
+  const whole = lamports / 1_000_000_000n;
+  const frac = (lamports % 1_000_000_000n).toString().padStart(9, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/** USD x 1e6 as dollars, always two places or more. */
+export function formatUsdE6(usdE6: bigint): string {
+  const whole = usdE6 / 1_000_000n;
+  const frac = (usdE6 % 1_000_000n).toString().padStart(6, '0');
+  const trimmed = frac.replace(/0+$/, '');
+  const shown = trimmed.length <= 2 ? frac.slice(0, 2) : trimmed;
+  return `$${whole.toLocaleString('en-US')}.${shown}`;
+}

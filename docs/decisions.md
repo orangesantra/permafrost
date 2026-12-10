@@ -710,3 +710,115 @@ CoinGecko answered when it was never consulted.
 
 48 checks, all passing, on a wallet holding SOL, USDC, RENDER, SPCX and four
 tokenised equities — 17 rows, 14 priced, one deliberately unpriceable.
+
+---
+
+## D23 — The vault page, and testing a one-time signature more than once
+
+### Simulation is how you test a scheme you can only use once
+
+A Winternitz key signs once. Sending a real `withdraw_pq` to check the client
+spends the key at that position and rotates the vault, so the next test needs a
+new position — and a *failed* test has still burned one. That makes the obvious
+approach, send and inspect, actively hostile to iteration.
+
+`simulateTransaction` with `sigVerify: false` and `replaceRecentBlockhash: true`
+executes the real program against real account state and returns its logs and
+compute cost, and **commits nothing**. The one-time key survives. So
+`app/scripts/verify-vault.mts` simulates all five instructions, repeatedly,
+including every way they should fail.
+
+That is the whole devnet half of the test. A wrong discriminator, a wrong
+account order, a wrong signed message or a wrong key position all fail there,
+against the program itself, for free.
+
+### Two clients, byte-identical wire format
+
+The page's `withdraw_pq` serialises to **1,190 bytes** and its `lockdown` to
+**1,149**. Those are the exact figures `docs/measurements.md` recorded from real
+devnet transactions sent by the Rust client in `services/oracle-publisher`.
+The test asserts them as constants, so either client drifting is a failure.
+
+The vault address agreed too, which is a better check than it looks: the
+TypeScript client derived `H7MjbCh…` from the seed hash, and the Rust client —
+asked independently to open a vault for the same policy — created the account at
+that address. The seed hash itself comes from `pq_core` through wasm, so what
+was really being tested is the PDA bump search and the policy encoding.
+
+(D5's table estimates `withdraw_pq` at 947 B of data and 1,223 B on the wire;
+the real figures are 914 and 1,190, which is what `measurements.md` records from
+devnet. The estimate was never corrected. The headroom is 42 bytes, not 9, so a
+third account would still fit — barely — and a fourth would not.)
+
+### A negative test that accepts any error is not a test
+
+The first run of the honest PQ withdrawal failed with custom error 6016,
+`MathOverflow`. Not a client bug: the freshly opened vault held only 708,125
+lamports, less than the 1,000,000 being withdrawn, and `checked_sub` refused.
+
+The important part is what that implies about the *other* tests. An empty vault
+refuses **every** withdrawal, so "raising the amount after signing is refused"
+and "redirecting the destination is refused" were both passing — and would have
+kept passing with signature verification deleted entirely. They asserted
+`err !== null`, which an empty vault satisfies for free.
+
+Each one now asserts its own error code: `InvalidSignature` (6001) for a
+tampered amount or destination, `InvalidSeq` (6000) for the wrong key position.
+The honest path is asserted to produce no error at all, and a `MathOverflow` or
+`RentFloor` there now reports "the test vault is empty, deposit and re-run"
+rather than failing as if the client were wrong.
+
+This is the third time in this project that a test passed for the wrong reason
+(D21, D22). The pattern is the same each time: the assertion was weaker than the
+claim it was standing in for.
+
+### T6 is a refusal, not a check
+
+`signPqAction` derives the key for the vault's on-chain `seq` and **refuses to
+sign** unless it equals the key the vault holds. Signing anyway would spend a
+position the chain rejects — the signature is wasted *and* the real key for that
+position is now public, which is the one failure mode a one-time scheme cannot
+absorb. The test drives it with a phrase that controls nothing and asserts the
+refusal names the position.
+
+### The cap arithmetic went into wasm rather than TypeScript
+
+The hot path's "this spends $X of your $Y" needs `pq_core::usd_e6_for_lamports`.
+Re-implementing it in TypeScript would have been twenty lines, and the user
+would have met the disagreement as a `DailyLimitExceeded` on a withdrawal the
+page had just called affordable. It is now a `pq-wasm` export, covered by the
+byte-equality parity gate, so there is one implementation and the page shows the
+figure the program charges. It rounds up: dust is never free.
+
+### SHA-256, for the second and last time
+
+The browser keeps the recovery seed encrypted under AES-GCM with a PBKDF2 key,
+600,000 rounds, which is OWASP's floor. WebCrypto's PBKDF2 offers only the SHA
+family, and a password KDF has to run in native code to be slow enough to
+matter. This is local encryption of a file at rest, not a signed layout, so the
+exception is the same narrow shape as BIP-39's own checksum.
+
+A wrong password fails AES-GCM's authentication tag rather than returning
+different bytes — which matters more here than usual, because bytes that were
+merely *different* would derive a different key chain and sign at a position the
+vault rejects.
+
+The stored copy is deliberately not a backup. Clearing site data takes it, so
+the create flow will not open a vault until the 24 words have been displayed and
+confirmed written down.
+
+### web3.js, pinned and quarantined
+
+`@solana/web3.js@1.98.4`, imported lazily inside the functions that need it, for
+exactly two jobs: the PDA bump search, which needs an off-curve test, and legacy
+message serialisation. Both are easy to get subtly and silently wrong.
+
+Reads stay on the plain JSON-RPC in `chain.ts`, and nothing constructs a
+`Connection` — so the websocket and JSON-RPC stack that carries its `npm audit`
+advisories (`jayson`, `stream-json`, `uuid`) is never reached, and `/vault`'s
+first load is 128 kB rather than 230. Transaction size is measured by
+serialising the real wire format, not computed from a formula: a formula is one
+assumption about the format away from being wrong in the direction that drops
+packets.
+
+63 checks, all passing. 156 across the three frontend scripts.

@@ -1,8 +1,7 @@
 # Permafrost app
 
-Next.js 15, app router. Three pages: the exposure scanner (`/`), live feeds
-(`/oracle`) and the migration vault (`/vault`). **The scanner and the oracle are
-wired end to end**; `/vault` renders its shell and says what is missing.
+Next.js 15, app router. Three pages, all wired end to end: the exposure scanner
+(`/`), live feeds (`/oracle`) and the migration vault (`/vault`).
 
 ## Run it
 
@@ -67,9 +66,10 @@ Check 3 earned its keep during development: an earlier version compared only
 the page showed a green "accepted on-chain" badge beside a forged number.
 
 ```sh
-npm run verify:live     # runs those same checks against live data, in node
-npm run wasm:node       # needed once, for the Winternitz check in node
+npm run wasm:node       # needed once by the two scripts that sign or verify
+npm run verify:live     # the oracle page's checks, against live data
 npm run verify:scan     # the scanner's arithmetic and both of its data sources
+VERIFY_FEE_PAYER=<funded devnet address> npm run verify:vault
 ```
 
 Those scripts import the page's own `verifyAttestation` and `buildRows`, so a
@@ -104,6 +104,51 @@ because that is the API's cap, ordered by token count — not by value, which th
 browser cannot know until something prices it. The page says that, and offers to
 price the next 60 on a click, since each one spends the shared upstream budget.
 
+## The vault
+
+Five instructions, built in `src/lib/program.ts` and driven by
+`src/lib/vaultFlow.ts` — a port of `services/oracle-publisher/src/{program,
+chain}.rs`, which is the reference client and has been exercised on devnet.
+
+`npm run verify:vault` calls the functions the page calls and **simulates** each
+one against the program on devnet. Simulation executes the real program against
+real account state and returns its logs, so a wrong discriminator, a wrong
+account order or a wrong signed message fails there. It also does not commit —
+which is the only way to test a one-time signature more than once.
+
+Three results from it are worth stating:
+
+- The page's `withdraw_pq` is **1,190 bytes** and its `lockdown` **1,149**: the
+  same figures `docs/measurements.md` recorded from real devnet transactions
+  sent by the Rust client. Two independent clients, byte-identical wire format.
+- The program **accepts** a browser-signed PQ withdrawal, at 38,552 CU.
+- Each refusal is asserted by its own error code, not merely as "an error". An
+  empty vault refuses every withdrawal with `MathOverflow`, so a negative test
+  that accepted any error would pass with signature verification removed
+  entirely. Raising the amount or redirecting the destination after signing must
+  fail with `InvalidSignature` (6001); signing at the wrong key position must
+  fail with `InvalidSeq` (6000).
+
+`signPqAction` refuses to sign at all when the key the phrase derives for the
+vault's position is not the key the vault holds. A Winternitz key signs once:
+signing anyway would spend a position the chain rejects and publish the real key
+for it. That guard is the one in `plan.md` as T6, and the script checks it with
+a phrase that controls nothing.
+
+### The recovery phrase in the browser
+
+24 BIP-39 words, generated in `pq-wasm` and never sent anywhere. The browser
+keeps a copy encrypted with AES-GCM under a PBKDF2-SHA256 key (600,000 rounds,
+OWASP's floor) so that `localStorage` alone is not the vault, and the plaintext
+seed exists only in a variable while a signature is produced. A wrong password
+fails AES-GCM's authentication tag rather than deriving different bytes, so no
+typo silently signs at the wrong position.
+
+That copy is **not** a backup: clearing site data takes it with it, which is why
+the create flow will not proceed until the words have been shown and confirmed.
+WebCrypto's PBKDF2 offers only the SHA family, which is the second narrow
+exception to this project's Keccak rule, after BIP-39's own checksum.
+
 ## Money
 
 `src/lib/money.ts` is integer-only. `number` holds integers exactly to 2^53,
@@ -118,6 +163,15 @@ rather than rounding to nothing.
 Inline styles with CSS custom properties in `globals.css`, carried over from the
 design canvas as-is rather than rewritten in Tailwind. The design is the spec;
 matching it exactly mattered more than the utility classes.
+
+## @solana/web3.js
+
+Pinned at `1.98.4`, imported lazily inside the functions that need it, and used
+for two things only: the PDA bump search, which needs an off-curve test, and
+legacy message serialisation. Reads stay on the plain JSON-RPC in `chain.ts`,
+and nothing constructs a `Connection` — so the websocket and JSON-RPC stack that
+carries its `npm audit` advisories (`jayson`, `stream-json`, `uuid`) is never
+reached. It is also why `/vault`'s first load is 128 kB rather than 230.
 
 ## pq-wasm
 

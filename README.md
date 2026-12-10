@@ -39,10 +39,12 @@ Permafrost addresses the part of that problem a contract actually can:
 - The scanner reads balances from **mainnet**, because that is where the prices
   it needs exist; the program, the feeds and the vaults are on **devnet**. The
   footer on each page says which.
-- `/vault` has no UI yet — the page says so rather than pretending. The vault
-  itself works: the publisher's `vault` subcommand exercises the whole lifecycle
-  on devnet, and `pq-wasm` is the browser's half of it, gated byte-for-byte
-  against the native build.
+- The vault's **fee payer** is the browser wallet, so opening, depositing and
+  even a quantum-safe withdrawal all need an Ed25519 signature to pay for the
+  packet. That is the first limitation above, in practice.
+- The recovery phrase is stored in the browser encrypted under a password. That
+  is a convenience, not a backup: clearing site data takes it with it, and the
+  24 words are the only copy that survives.
 - The Winternitz implementation is **unaudited**, by its own README.
 
 ## Measured properties

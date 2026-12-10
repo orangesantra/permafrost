@@ -47,6 +47,8 @@ export type PqWasm = {
   ) => string;
   wots_verify: (key: string, digest: string, signature: string) => boolean;
   keccak256: (dataHex: string) => string;
+  /** What a lamport amount costs against the hot key's cap, USD x 1e6. */
+  usd_e6_for_lamports: (lamports: string, price: string, expo: number) => string;
   build_info: () => string;
 };
 

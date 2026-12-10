@@ -8,6 +8,21 @@
  * layers between the claim and the request.
  */
 
+/**
+ * A transaction the wallet can sign.
+ *
+ * Structurally typed rather than imported from `@solana/web3.js`, so this file
+ * stays free of it: the provider only needs something with a signature slot it
+ * can fill, and every wallet accepts the web3.js `Transaction` that
+ * `program.ts` builds.
+ */
+export type Signable = {
+  serialize(config?: {
+    requireAllSignatures?: boolean;
+    verifySignatures?: boolean;
+  }): Uint8Array;
+};
+
 type Injected = {
   isPhantom?: boolean;
   publicKey?: { toString(): string } | null;
@@ -15,6 +30,7 @@ type Injected = {
     onlyIfTrusted?: boolean;
   }): Promise<{ publicKey: { toString(): string } }>;
   disconnect?(): Promise<void>;
+  signTransaction?<T extends Signable>(transaction: T): Promise<T>;
 };
 
 declare global {
@@ -58,4 +74,21 @@ export async function reconnectWallet(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Have the wallet sign, without sending.
+ *
+ * `signTransaction` rather than `signAndSendTransaction`: every wallet
+ * implements it, and keeping the submission in `program.ts` means the
+ * 1,232-byte assertion runs against the bytes that actually go to the network.
+ */
+export async function signTransaction<T extends Signable>(
+  transaction: T,
+): Promise<T> {
+  const provider = injectedWallet();
+  if (!provider?.signTransaction) {
+    throw new Error('This wallet cannot sign transactions in the browser.');
+  }
+  return provider.signTransaction(transaction);
 }

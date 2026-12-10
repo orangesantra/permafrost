@@ -332,6 +332,24 @@ pub fn keccak256(data_hex: &str) -> Result<String, JsValue> {
     Ok(hex::encode(pq_core::keccak256(&raw)))
 }
 
+/// What a lamport withdrawal costs against the hot key's daily cap, USD x 1e6.
+///
+/// The same `pq_core` function the program runs, so the amount the page shows
+/// as "this spends $X of your $Y" is the amount the program will charge. A
+/// second implementation in TypeScript would disagree somewhere, and the user
+/// would meet the disagreement as a `DailyLimitExceeded` on a withdrawal the
+/// page had just called affordable. Rounds up, so dust is never free.
+#[wasm_bindgen]
+pub fn usd_e6_for_lamports(lamports: &str, price: &str, expo: i32) -> Result<String, JsValue> {
+    let lamports = parse_u64("lamports", lamports)?;
+    let price: i64 = price
+        .parse()
+        .map_err(|_| JsValue::from_str("price must be an integer mantissa"))?;
+    pq_core::usd_e6_for_lamports(lamports, price, expo)
+        .map(|usd| usd.to_string())
+        .map_err(|e| JsValue::from_str(&format!("{e:?}")))
+}
+
 /// Target, version and the sizes callers budget against, as JSON.
 #[wasm_bindgen]
 pub fn build_info() -> String {
@@ -417,6 +435,9 @@ pub fn parity_report() -> Result<String, JsValue> {
         &field(&lockdown, "signature"),
     )?;
     let digest_of_message = keccak256(&field(&withdraw, "message"))?;
+    // 0.25 SOL at $187.23: the cap arithmetic must match across targets too,
+    // or the page would promise a withdrawal the program refuses.
+    let cap_cost = usd_e6_for_lamports("250000000", "18723", -2)?;
 
     let info = build_info();
     let info_without_target = info
@@ -430,7 +451,8 @@ pub fn parity_report() -> Result<String, JsValue> {
             "  \"key0\": \"{}\",\n  \"key1\": \"{}\",\n  \"key9_demo\": \"{}\",\n",
             "  \"vault_seed_hash\": \"{}\",\n  \"withdraw\": {},\n  \"lockdown\": {},\n",
             "  \"verify_own_digest\": {},\n  \"verify_crossed\": {},\n",
-            "  \"keccak_of_message\": \"{}\",\n  \"build\": {}\n}}"
+            "  \"keccak_of_message\": \"{}\",\n  \"usd_e6_for_lamports\": \"{}\",\n",
+            "  \"build\": {}\n}}"
         ),
         seed,
         domain,
@@ -444,6 +466,7 @@ pub fn parity_report() -> Result<String, JsValue> {
         good,
         crossed,
         digest_of_message,
+        cap_cost,
         info_without_target,
     ))
 }

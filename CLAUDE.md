@@ -33,9 +33,13 @@ but nine of its technical assumptions were disproved by measurement on Day 1.
 7. **Never read or print `.env` or `keys/`.** Config comes from env vars.
 8. Keccak-256 is the project hash for **every signed layout, digest and
    derivation**, via `solana-keccak-hasher`. Do not introduce SHA-256 there.
-   The one exception is BIP-39's own phrase encoding in `pq-wasm`, whose
-   checksum is SHA-256 by specification; the seed it produces is still Keccak
-   (`docs/decisions.md` D19).
+   Two exceptions, both narrow and both forced from outside: BIP-39's own
+   phrase checksum in `pq-wasm`, which is SHA-256 by specification and whose
+   seed is still Keccak (D19); and WebCrypto's PBKDF2 in
+   `app/src/lib/vaultStore.ts`, which offers only the SHA family and guards a
+   local file at rest rather than a signed layout (D23). Anchor's instruction
+   discriminators are SHA-256 too, but those are Anchor's wire format, not
+   ours.
 
 ## Toolchain
 
@@ -84,7 +88,9 @@ placeholder. `app/README.md` has the detail; the rules that matter here:
 cd app && npm run typecheck && npm run build   # the gates; there is no eslint config
 npm run verify:live     # the oracle page's own checks, against live data
 npm run verify:scan     # the scanner's arithmetic and both of its data sources
-npm run wasm            # rebuild pq-wasm into public/pq/
+VERIFY_FEE_PAYER=<funded devnet address> npm run verify:vault
+npm run wasm            # rebuild pq-wasm into public/pq/ (also runs its gate)
+npm run wasm:node       # the node target, needed by verify:live and verify:vault
 ```
 
 Both verify scripts **import what the page runs** — `verifyAttestation`,
@@ -99,6 +105,14 @@ them back into one constant.
 
 Never use `jsonParsed` for `getTokenAccountsByOwner`. It returns *nothing* on
 wallets with a few thousand token accounts. See D22.
+
+`verify:vault` **simulates** every vault instruction against devnet rather than
+sending it, so the one-time Winternitz keys are never consumed and the negative
+cases can be re-run. Assert the specific error code, never just "an error": an
+empty vault refuses every withdrawal with `MathOverflow`, so a loose assertion
+would pass with signature verification removed. `@solana/web3.js` is pinned at
+1.98.4, imported lazily, and used only for the PDA bump search and message
+serialisation — never for reads, and never as a `Connection`.
 
 ## Deploying
 

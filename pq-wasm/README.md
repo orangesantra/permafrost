@@ -85,11 +85,18 @@ the signature, so it can never be replayed as a withdrawal.
 |---|---|
 | `wots_verify(key, digest, signature)` | `boolean` |
 | `keccak256(data)` | 32-byte hash, hex |
+| `usd_e6_for_lamports(lamports, price, expo)` | USD x 1e6, as a decimal string |
 | `build_info()` | target, version and the lengths to budget against |
 
 `wots_verify` is the same check the program runs, so the oracle page's tamper
 toggle shows the chain's own rejection rather than a simulated one. The digest a
 signature covers is `keccak256(payload)`.
+
+`usd_e6_for_lamports` is the hot key's cap arithmetic — `pq_core`'s function, so
+the figure the vault page shows as "this spends $X of your $Y" is the figure the
+program charges. A TypeScript copy would disagree somewhere, and the user would
+meet the disagreement as a `DailyLimitExceeded` on a withdrawal the page had
+just called affordable. It rounds up, so dust is never free.
 
 ## What is not here
 
