@@ -84,7 +84,7 @@ function Badge({
       </span>
     );
   }
-  return BadgeInner({ ok, children });
+  return <BadgeInner ok={ok}>{children}</BadgeInner>;
 }
 
 function BadgeInner({ ok, children }: { ok: boolean; children: React.ReactNode }) {
