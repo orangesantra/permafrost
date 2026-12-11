@@ -162,7 +162,7 @@ Build-time configuration, all three required or the build fails loudly in
 |---|---|---|
 | `NEXT_PUBLIC_PROGRAM_ID` | `D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD` | the devnet program |
 | `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` | the public endpoint on purpose: `NEXT_PUBLIC_*` is compiled into the client bundle, so a keyed RPC URL would be published with it. Verified absent from every served chunk |
-| `NEXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080` | see below |
+| `NEXT_PUBLIC_API_BASE` | a Cloudflare quick-tunnel HTTPS URL | the publisher runs on a laptop, not in the cloud; see below |
 
 `app/.vercelignore` is what makes this deployable at all. It replaces
 `.gitignore` for upload decisions, which cuts both ways: `app/public/pq/` is
@@ -172,21 +172,35 @@ named explicitly because `.gitignore` is no longer doing it. Verified after
 deploying: `/pq/pq_wasm_bg.wasm` serves 128,531 bytes, the same as the local
 build, and no chunk mentions a key.
 
-### Two things this deployment does not solve
+### Two things to know about this deployment
 
-**`/vault` works for anyone. `/` and `/oracle` do not.** Both read from the
+**The publisher is not hosted; it is tunnelled.** `/` and `/oracle` read the
 publisher's HTTP API, and `NEXT_PUBLIC_API_BASE` is a *public* variable, so the
-visitor's own browser makes that call. Pointed at `127.0.0.1:8080` it resolves
-on the machine running the publisher and nowhere else. The vault page reads the
-chain directly through `NEXT_PUBLIC_RPC_URL`, so it is unaffected.
+visitor's own browser makes that call. Pointed at `127.0.0.1:8080` it resolved
+on the publisher's machine and nowhere else. Production is now built against a
+Cloudflare quick tunnel (`cloudflared tunnel --url http://127.0.0.1:8080`)
+instead, which makes those two pages work for anyone — *while the tunnel and the
+laptop are up.* A quick tunnel gets a fresh hostname every restart, so each
+restart needs `vercel env add NEXT_PUBLIC_API_BASE production --force` and a
+redeploy: the value is compiled into the client bundle, so changing it is a
+rebuild, not a restart. `/vault` reads the chain directly through
+`NEXT_PUBLIC_RPC_URL` and is unaffected either way.
 
-Fixing it means giving the publisher a public HTTPS address and rebuilding with
-`NEXT_PUBLIC_API_BASE` set to it. The publisher cannot go on Vercel: it is a
-long-running process that holds the signing seeds and keeps `publisher-state/`
-on disk, and — the part that matters — **it must be a singleton.** Two instances
-sharing a seed would both sign at the same key position, and two signatures
-under one Winternitz key let anyone forge a third. Whatever hosts it, the local
-loop has to stop first.
+Verified from the production origin on 2026-12-12, before pointing the build at
+it: all five endpoints the frontend calls (`/health`, `/feeds`,
+`/feeds/{key}/latest`, `/feeds/{key}/history`, `/scan`) answer 200 through the
+tunnel, and the CORS preflight returns `access-control-allow-origin: *` with
+`access-control-allow-methods: GET,HEAD` — which is what a browser actually
+enforces, and all the app issues. After the redeploy, the tunnel hostname is
+present in the served chunks and `127.0.0.1` is absent from all nine.
+
+The alternative — actually hosting the publisher — stays unattempted on purpose.
+It is a long-running process that holds the signing seeds and keeps
+`publisher-state/` on disk, and, the part that matters, **it must be a
+singleton.** Two instances sharing a seed would both sign at the same key
+position, and two signatures under one Winternitz key let anyone forge a third.
+Whatever hosts it, the local loop has to stop first. A tunnel keeps the
+singleton property for free, because there is still exactly one publisher.
 
 **Pushing to GitHub creates a failed deployment every time.** A Git integration
 is connected, and it clones the repo and builds from the *root*, where there is

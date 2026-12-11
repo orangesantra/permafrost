@@ -14,10 +14,12 @@ USD-capped hot path.
 
 ## Live
 
-<https://app-sigma-two-34.vercel.app> — the vault page works for anyone. The
-scanner and oracle pages read the publisher's API, which runs on the machine
-hosting the demo, so those two need the stack running locally; see
-`docs/submission.md`.
+<https://app-sigma-two-34.vercel.app> — the vault page works for anyone,
+always: it reads devnet directly. The scanner and oracle pages read the
+publisher's API, which runs on the demo machine behind a Cloudflare quick
+tunnel, so those two are live only while that tunnel is up. Restarting the
+tunnel changes its hostname and needs a rebuild, because the URL is compiled
+into the client bundle. See `docs/submission.md`.
 
 ## Three minutes
 
