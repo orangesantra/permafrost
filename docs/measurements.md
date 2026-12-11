@@ -364,9 +364,16 @@ repeatable: a one-time key survives a simulation, so the negative cases can run
 again.
 
 `withdraw_pq` costs **38,552 CU** under devnet simulation against V10's
-**38,404** in LiteSVM; the difference is the ComputeBudget instruction a real
-submission carries. The frontend quotes the devnet figure, since that is what a
-user's transaction will cost.
+**38,404** in LiteSVM. A real submission from the browser settled what the gap
+is: the program consumed **38,404** — the LiteSVM figure exactly — and the
+transaction **38,554**, the extra 150 being the ComputeBudget instruction. So
+simulation was reporting the transaction total, within 2 CU.
+
+This doc previously said the frontend quoted the devnet figure "since that is
+what a user's transaction will cost". That was a guess, and it was 32 bytes and
+one indirection wrong: the page advertised 1,190 bytes while the transaction it
+sends measures 1,158. Both figures on the button now come from a submission the
+page itself made.
 
 ## Gate G2 — ML-DSA-65 interop (`./gates/g2-mldsa/run.sh`)
 

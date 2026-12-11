@@ -60,10 +60,22 @@ import {
   signTransaction,
 } from '@/lib/wallet';
 
-/** Measured on devnet; see `docs/measurements.md`. */
+/**
+ * Measured on devnet; see `docs/measurements.md`.
+ *
+ * Two CU figures, because they answer different questions: `withdrawPqCu` is
+ * what the program itself consumes verifying the signature, and
+ * `withdrawPqTxCu` is the whole transaction, 150 CU more for the ComputeBudget
+ * instruction. A sentence about what the program checks wants the first; a
+ * button describing the transaction it is about to send wants the second.
+ *
+ * All three `withdrawPq` figures come from a real submission made by this page.
+ * `lockdownBytes` is still the CLI's, since no browser has sent one.
+ */
 const MEASURED = {
-  withdrawPqCu: '38,552',
-  withdrawPqBytes: '1,190',
+  withdrawPqCu: '38,404',
+  withdrawPqTxCu: '38,554',
+  withdrawPqBytes: '1,158',
   lockdownBytes: '1,149',
 };
 
@@ -1200,7 +1212,7 @@ export default function VaultPage() {
                     >
                       {busy === 'Quantum-safe withdrawal'
                         ? 'Signing…'
-                        : `Withdraw (${MEASURED.withdrawPqBytes} B, ${MEASURED.withdrawPqCu} CU)`}
+                        : `Withdraw (${MEASURED.withdrawPqBytes} B, ${MEASURED.withdrawPqTxCu} CU)`}
                     </button>
                     <button
                       type="button"
