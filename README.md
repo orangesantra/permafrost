@@ -12,6 +12,13 @@ USD-capped hot path.
 > Program: [`D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD`](https://explorer.solana.com/address/D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD?cluster=devnet)
 > on devnet, IDL published on-chain.
 
+## Live
+
+<https://app-sigma-two-34.vercel.app> — the vault page works for anyone. The
+scanner and oracle pages read the publisher's API, which runs on the machine
+hosting the demo, so those two need the stack running locally; see
+`docs/submission.md`.
+
 ## Three minutes
 
 ```sh

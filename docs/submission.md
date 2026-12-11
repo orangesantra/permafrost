@@ -144,11 +144,16 @@ than one that does not.
 
 ## Deployed frontend
 
-Preview on Vercel, built from `app/`:
+Live on Vercel, built from `app/`:
 
 ```
-https://app-gcado06no-shubhams-projects-1cc42832.vercel.app
+https://app-sigma-two-34.vercel.app
 ```
+
+That alias is public. The team-scoped one
+(`app-shubhams-projects-1cc42832.vercel.app`) answers 302 to a login, and so do
+preview URLs, because the project has Vercel Authentication on — use the alias
+above for anything a judge will open.
 
 Build-time configuration, all three required or the build fails loudly in
 `env.ts`:
@@ -183,6 +188,19 @@ sharing a seed would both sign at the same key position, and two signatures
 under one Winternitz key let anyone forge a third. Whatever hosts it, the local
 loop has to stop first.
 
-**The preview URL is behind Vercel Authentication.** It asks for a Vercel login,
-so a judge cannot open it as it stands. Either turn Deployment Protection off
-for the project or promote to production and make that public.
+**Pushing to GitHub creates a failed deployment every time.** A Git integration
+is connected, and it clones the repo and builds from the *root*, where there is
+no `package.json` with Next in it:
+
+```
+Error: [NEXT_NO_VERSION] No Next.js version detected.
+```
+
+Those failures are noise rather than breakage — a failed build does not move the
+production alias, so the live URL above keeps serving the last good deploy — but
+the dashboard fills with red. Fix by setting the project's **Root Directory** to
+`app`, or by disconnecting the Git integration and deploying with
+`vercel deploy --prod` from `app/`.
+
+The three variables are now set on the project itself (Production and Preview),
+not just passed per-deploy, so a build that does run has what it needs.
