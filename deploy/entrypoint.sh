@@ -10,6 +10,16 @@
 # forge a third. One container, one replica, always.
 set -euo pipefail
 
+# Render, Railway and Heroku-style hosts assign a port and route traffic only
+# to that one. The Dockerfile's API_BIND default of 8080 is what a local `docker
+# run` wants; PORT wins whenever the host sets it, because binding 8080 on a
+# host that is routing to 10000 looks exactly like a crashed service -- the
+# container is healthy and nothing reaches it.
+if [[ -n "${PORT:-}" ]]; then
+  export API_BIND="0.0.0.0:${PORT}"
+  echo "host set PORT=${PORT}; binding API to ${API_BIND}"
+fi
+
 if [[ -n "${PERMAFROST_REFUSE_TO_SIGN:-}" ]]; then
   # An escape hatch for the migration: start the API only, so the hosted copy
   # can be smoke-tested while the laptop is still the one signing. Without it

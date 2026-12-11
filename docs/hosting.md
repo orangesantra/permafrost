@@ -60,6 +60,35 @@ holds the seed can sign prices for these feeds forever.
 
 ---
 
+## 2b. Render
+
+Render needs a **Starter** instance, not Free. Free has no persistent disk and
+spins down when idle, and both halves of that are the same problem: the
+publisher writes a signed payload to disk *before* broadcasting, so a restart
+between broadcast and confirmation rebroadcasts those bytes rather than signing
+again. With no disk, `classify(None, seq)` returns `Fresh`, the publisher
+fetches a new price and signs a **second payload at the same Winternitz
+position**. Idle spin-down turns that restart from rare into routine.
+
+`deploy/render.yaml` is a blueprint for exactly this. In the dashboard:
+**New → Blueprint → select this repo**. Render reads the file, creates the
+service with the disk at `/data`, and prompts for the seven `sync: false`
+secrets so none of them lands in the repo.
+
+If you would rather click through it by hand: **New → Web Service**, Docker
+runtime, Dockerfile path `./deploy/Dockerfile`, Docker build context `.` (the
+repo root — the build needs the root `Cargo.toml`), Starter plan, a 1 GB disk
+mounted at `/data`, health check path `/health`, one instance, and the
+environment from §2.
+
+Render assigns `PORT` and routes only to it; `deploy/entrypoint.sh` binds
+`0.0.0.0:$PORT` when the host sets it and falls back to 8080 otherwise. Binding
+the wrong port looks exactly like a crashed service — healthy container, no
+traffic — so it is handled rather than configured.
+
+The repo is private, so Render needs GitHub access granted to it before the
+blueprint can read this file.
+
 ## 3. Build and configure
 
 ```sh

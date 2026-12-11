@@ -1,0 +1,74 @@
+# Render blueprint for the publisher.
+#
+#   Render dashboard -> New -> Blueprint -> pick this repo
+#   (Render finds this file; set the secrets it prompts for.)
+#
+# Equivalent to deploy/fly.toml. The Dockerfile and entrypoint are shared and
+# host-agnostic; only this file and fly.toml differ.
+services:
+  - type: web
+    name: permafrost-publisher
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    # The repo root, not deploy/. pq-core is a path dependency and the root
+    # Cargo.toml is needed to resolve its inherited `edition.workspace`.
+    dockerContext: .
+    region: oregon
+
+    # NOT `free`, and this is not about speed.
+    #
+    # Free services have no persistent disk and spin down when idle. The
+    # publisher writes a signed payload to disk BEFORE broadcasting it, so that
+    # a restart between broadcast and confirmation rebroadcasts those exact
+    # bytes instead of signing again. Without the disk, `classify(None, seq)`
+    # returns `Fresh`, the publisher fetches a new price and signs a SECOND
+    # payload at the same Winternitz position -- and two signatures under one
+    # one-time key let anyone forge a third. Idle spin-down makes that restart
+    # routine rather than rare. See services/oracle-publisher/src/state.rs.
+    plan: starter
+
+    healthCheckPath: /health
+
+    # One. A disk already forces this on Render, which is convenient, but say
+    # it anyway: two instances share one seed and both sign position N.
+    numInstances: 1
+
+    disk:
+      name: publisher-state
+      mountPath: /data
+      sizeGB: 1
+
+    envVars:
+      - key: PROGRAM_ID
+        value: D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD
+      - key: PUBLISH_INTERVAL_SECS
+        value: "60"
+      - key: PUBLISHER_STATE_DIR
+        value: /data
+      - key: FEEDS_CONFIG
+        value: /app/feeds.toml
+      - key: COINGECKO_BASE_URL
+        value: https://pro-api.coingecko.com/api/v3
+      - key: COINGECKO_KEY_HEADER
+        value: x-cg-pro-api-key
+
+      # `sync: false` means Render prompts for the value and never stores it in
+      # this file. Every one of these is a secret; none belongs in the repo.
+      - key: ORACLE_WOTS_SEED_HEX
+        sync: false
+      - key: ORACLE_MLDSA_SEED_HEX
+        sync: false
+      - key: RELAYER_KEYPAIR_JSON
+        sync: false
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: SOLANA_RPC_URL
+        sync: false
+      - key: SCAN_RPC_URL
+        sync: false
+
+      # Set this to 1 for the first deploy so the hosted copy serves the API
+      # without signing, while the laptop is still the one signing. Remove it
+      # only after docs/hosting.md §4.3.
+      - key: PERMAFROST_REFUSE_TO_SIGN
+        sync: false
