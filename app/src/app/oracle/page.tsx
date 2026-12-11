@@ -27,6 +27,7 @@ import {
   type Verification,
 } from '@/lib/attestation';
 import { explorerTx, readFeed, type Feed } from '@/lib/chain';
+import { FALLBACK_FEEDS, FALLBACK_PUBLISHER_ID } from '@/lib/feedFallback';
 import { hex, short, unhex } from '@/lib/hex';
 import { loadPq, type PqWasm } from '@/lib/pq';
 
@@ -250,6 +251,17 @@ export default function OraclePage() {
   const [tamper, setTamper] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
+  /**
+   * The publisher could not be reached, so everything shown came from devnet.
+   *
+   * Not the same as an error: every price this page displays is already on
+   * chain, signed and verified by the program before it landed. What the
+   * publisher adds is the ML-DSA attestation and the history, neither of which
+   * fits on chain. Taking the whole page down because the laptop serving those
+   * is asleep would hide working infrastructure behind a missing extra.
+   */
+  const [offline, setOffline] = useState(false);
+  const [chainOnly, setChainOnly] = useState<Feed | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -261,7 +273,15 @@ export default function OraclePage() {
         setFeeds(feeds);
         setSelected((prev) => prev ?? feeds[0]?.slug ?? null);
       } catch (e) {
-        if (live) setError(String(e instanceof Error ? e.message : e));
+        // The feed list is the one thing the browser cannot derive: an address
+        // comes from the publisher's signing seed. Falling back to the
+        // generated list keeps the page usable; the prices still come from
+        // devnet, not from this file.
+        if (!live) return;
+        setOffline(true);
+        setFeeds(FALLBACK_FEEDS);
+        setSelected((prev) => prev ?? FALLBACK_FEEDS[0]?.slug ?? null);
+        setError(String(e instanceof Error ? e.message : e));
       }
     })();
     // The signer is client-side only, and a failure here must not block the
@@ -302,9 +322,27 @@ export default function OraclePage() {
         }
       }
       setLoaded({ attestation, history: chart.points, feed, signingKey, feedError });
+      setChainOnly(null);
+      setOffline(false);
     } catch (e) {
+      // No attestation. The feed account still has the signed price that
+      // landed, the position it occupies and the key that will sign next, so
+      // read those rather than showing nothing.
       setError(String(e instanceof Error ? e.message : e));
       setLoaded(null);
+      const address =
+        FALLBACK_FEEDS.find((f) => f.slug === slug)?.address ?? null;
+      if (address) {
+        try {
+          const feed = await readFeed(address);
+          setOffline(true);
+          setChainOnly(feed);
+        } catch {
+          // Devnet is unreachable too. The banner already says the publisher
+          // failed; there is nothing further to show.
+          setChainOnly(null);
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -459,7 +497,20 @@ export default function OraclePage() {
               color: 'var(--warn-soft)',
             }}
           >
-            <b>Could not reach the publisher API.</b>
+            <b>
+              {offline
+                ? 'The publisher is unreachable. Reading devnet directly.'
+                : 'Could not reach the publisher API.'}
+            </b>
+            {offline ? (
+              <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>
+                Every price below is already on chain, signed by a one-time
+                Winternitz key and verified by the program before it landed —
+                none of it depends on the publisher being up. What is missing
+                is the ML-DSA-65 attestation and the history chart, which are
+                too large for an account and are served off chain.
+              </p>
+            ) : null}
             <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>{error}</p>
             <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>
               Start it with{' '}
@@ -467,6 +518,57 @@ export default function OraclePage() {
                 cd services/oracle-publisher &amp;&amp; cargo run -- serve
               </code>
               .
+            </p>
+          </div>
+        </section>
+      ) : null}
+
+      {chainOnly ? (
+        <section className="wrap" style={{ paddingBottom: 24 }}>
+          <div className="card" style={{ padding: 20 }}>
+            <b>On chain, read from devnet</b>
+            <p style={{ margin: '6px 0 12px', color: 'var(--muted)' }}>
+              {selectedFeed?.label ?? selected} — the last signed update the
+              program accepted.
+            </p>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: 12,
+              }}
+            >
+              <Field
+                k="price"
+                v={formatPrice(chainOnly.price, chainOnly.expo)}
+              />
+              <Field
+                k="seq (key position)"
+                v={String(chainOnly.seq)}
+              />
+              <Field
+                k="published"
+                v={ago(Date.now() / 1000 - Number(chainOnly.publishTs))}
+              />
+              <Field
+                k="next signing key"
+                v={short(chainOnly.currentKey)}
+              />
+              <Field
+                k="publisher"
+                v={
+                  chainOnly.publisherId === FALLBACK_PUBLISHER_ID
+                    ? `${short(chainOnly.publisherId)} — matches`
+                    : `${short(chainOnly.publisherId)} — UNEXPECTED`
+                }
+              />
+              <Field k="liquidity" v={`$${chainOnly.liquidityUsd}`} />
+            </div>
+            <p style={{ margin: '12px 0 0', color: 'var(--muted)' }}>
+              <b>seq</b> is the Winternitz key position, not a counter: the key
+              that signed update {String(chainOnly.seq)} can never sign again,
+              and <b>next signing key</b> is the one committed to for the
+              update after this.
             </p>
           </div>
         </section>

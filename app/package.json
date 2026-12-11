@@ -11,7 +11,8 @@
     "verify:live": "node --env-file-if-exists=.env.local --import tsx scripts/verify-live.mts",
     "wasm:node": "cd ../pq-wasm && wasm-pack build --target nodejs --out-dir ../app/.wasm-node --out-name pq_wasm --release",
     "verify:scan": "node --env-file-if-exists=.env.local --import tsx scripts/verify-scan.mts",
-    "verify:vault": "node --env-file-if-exists=.env.local --import tsx scripts/verify-vault.mts"
+    "verify:vault": "node --env-file-if-exists=.env.local --import tsx scripts/verify-vault.mts",
+    "verify:offline": "node --env-file-if-exists=.env.local --import tsx scripts/verify-offline.mts"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",
