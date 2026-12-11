@@ -137,6 +137,24 @@ listening() {
   fi
 }
 
+# True when a dev server for *this* repo's app/ is already running.
+#
+# Matching on the command name alone catches every project's `next dev`, and
+# refusing to start because an unrelated repo is being worked on is wrong: the
+# hazard is only a second server sharing *this* app/.next. So the test is the
+# process's working directory, not its name.
+our_dev_server() {
+  local app pid cwd
+  app=$(cd app && pwd -P) || return 1
+  for pid in $(pgrep -f 'next dev|next-server' 2>/dev/null); do
+    cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null) || continue
+    if [[ "$cwd" == "$app" || "$cwd" == "$app"/* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # start <label> <logfile> <command...>
 start() {
   local label=$1 log=$2
@@ -202,7 +220,7 @@ fi
 
 if listening "$WEB_PORT"; then
   echo "  frontend: port $WEB_PORT already serving, reusing it"
-elif pgrep -f 'next dev' >/dev/null 2>&1; then
+elif our_dev_server; then
   # A second dev server on another port would still share app/.next with the
   # first, and they overwrite each other's build output: the running one starts
   # answering 500 with "ENOENT .next/server/app/page.js" and only a clean
