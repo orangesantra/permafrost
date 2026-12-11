@@ -328,18 +328,36 @@ milliseconds of signing is invisible next to it.
 
 ## Test status
 
-`cargo test --workspace` — **61 passed, 0 failed**, 2026-12-10.
+**145 Rust tests, 0 failed**, 2026-12-11 — but they need *two* commands, and
+this table used to list only the first:
+
+```sh
+cargo test --workspace                              # 63
+(cd services/oracle-publisher && cargo test)        # 82
+```
+
+The publisher is its own workspace root, deliberately: its `reqwest`, `tokio`
+and `ml-dsa` dependencies must not re-resolve the program's `Cargo.lock`, which
+pins three solana crates to wincode 0.5.x. The consequence nobody wrote down is
+that `cargo test --workspace` at the repo root does not reach it, so for a while
+this doc claimed 61 tests for a project that had 143.
 
 | Target | Count |
 |---|---|
 | `permafrost` unit (`src/lib.rs`) | 2 |
-| `permafrost` `tests/test_feed.rs` | 5 |
-| `permafrost` `tests/test_vault.rs` | 17 |
+| `permafrost` `tests/test_feed.rs` | 6 |
+| `permafrost` `tests/test_vault.rs` | 18 |
 | `pq-core` unit (`src/lib.rs`) | 19 |
 | `pq-core` `tests/usd_math.rs` | 8 |
 | `pq-core` `tests/kdf_signing.rs` | 5 |
 | `pq-core` `tests/interop_vectors.rs` | 4 |
 | `pq-core` doctest | 1 |
+| **root workspace** | **63** |
+| `oracle-publisher` unit (`src/lib.rs`) | 82 |
+| **publisher workspace** | **82** |
+
+The two gate crates under `gates/*/rust` are separate again and run from
+`./gates/g2-mldsa/run.sh` and `./gates/g3-wasm/run.sh`.
 
 ### Feed (`tests/test_feed.rs`)
 

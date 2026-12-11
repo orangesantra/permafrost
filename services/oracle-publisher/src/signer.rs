@@ -46,6 +46,10 @@ pub enum Error {
     },
     #[error("no derived salt met the target sum in {MAX_TRIALS} trials at seq {seq}")]
     SaltExhausted { seq: u64 },
+    /// Unreachable in any real run -- 2^64 positions -- but the alternative to
+    /// an error here is wrapping to a position whose key has already signed.
+    #[error("key position {seq} is the last one; there is no seq + 1 to commit to")]
+    PositionExhausted { seq: u64 },
 }
 
 /// What to sign, before the key position is known.
@@ -196,7 +200,8 @@ impl Signer {
             });
         }
 
-        let next_key = self.verifying_key_at(feed_id, seq + 1)?;
+        let next = seq.checked_add(1).ok_or(Error::PositionExhausted { seq })?;
+        let next_key = self.verifying_key_at(feed_id, next)?;
         let update = PriceUpdate {
             program_id,
             feed,
@@ -287,7 +292,8 @@ impl Signer {
             });
         }
 
-        let next_key = self.verifying_key_at(domain, seq + 1)?;
+        let next = seq.checked_add(1).ok_or(Error::PositionExhausted { seq })?;
+        let next_key = self.verifying_key_at(domain, next)?;
         let vault_action = pq_core::VaultAction {
             program_id,
             vault,

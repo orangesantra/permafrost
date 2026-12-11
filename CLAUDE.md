@@ -76,7 +76,16 @@ from the repo root — it reads `services/oracle-publisher/feeds.toml` by a path
 relative to the root, and `cd`-ing in first fails on a missing file
 (`docs/decisions.md` D18, D20).
 
-Run before finishing any task: `cargo fmt && cargo clippy -- -D warnings && cargo test && anchor build`.
+Run before finishing any task:
+
+```sh
+cargo fmt && cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                           # 63 tests
+(cd services/oracle-publisher && cargo test)     # 82 more; a separate
+                                                 # workspace, so the line
+                                                 # above does not reach it
+anchor build
+```
 
 ## The frontend
 

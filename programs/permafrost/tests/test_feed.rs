@@ -7,7 +7,7 @@
 use {
     anchor_lang::{
         prelude::Pubkey, solana_program::instruction::Instruction, system_program,
-        AccountDeserialize, InstructionData, ToAccountMetas,
+        AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
     },
     litesvm::LiteSVM,
     permafrost::pq_core::{PriceUpdate, WOTS_KEY_LEN, WOTS_SIG_LEN},
@@ -419,5 +419,96 @@ fn f8_measure_compute_units_and_transaction_size() {
         meta.compute_units_consumed < 200_000,
         "update_price used {} CU, over one instruction's default budget",
         meta.compute_units_consumed
+    );
+}
+
+#[test]
+fn f9_the_last_key_position_refuses_to_wrap_rather_than_reusing_a_key() {
+    let mut h = setup();
+    let last = u64::MAX;
+
+    // No sequence of instructions can walk a feed to u64::MAX, so the state is
+    // written directly. The alternative is leaving the branch untested, and
+    // this is the one branch whose failure would mean two signatures at one
+    // Winternitz position -- which lets anyone forge a third.
+    let mut data = Vec::new();
+    permafrost::Feed {
+        publisher_id: [7u8; 32],
+        feed_id: [9u8; 32],
+        current_key: key_bytes_at(last),
+        seq: last,
+        price: 1,
+        expo: -6,
+        liquidity_usd: 0,
+        source_ts: T0_SOURCE,
+        publish_ts: T0_PUBLISH,
+        last_update_slot: 0,
+        bump: 0,
+    }
+    .try_serialize(&mut data)
+    .expect("serialize a feed at the last position");
+    let mut account = h.svm.get_account(&h.feed).expect("feed account exists");
+    account.data = data;
+    h.svm
+        .set_account(h.feed, account)
+        .expect("write the feed at the last position");
+
+    // A genuinely valid signature at that position, built inline because
+    // `signed_update` derives `position + 1` and would overflow doing it. Only
+    // the increment may stop this update; if anything else does, the test is
+    // not exercising what it claims.
+    let next_key = key_bytes_at(0);
+    let program_id_bytes = h.program_id.to_bytes();
+    let feed_bytes = h.feed.to_bytes();
+    let digest = PriceUpdate {
+        program_id: &program_id_bytes,
+        feed: &feed_bytes,
+        seq: last,
+        price: 2,
+        expo: -6,
+        liquidity_usd: 0,
+        source_ts: T1_SOURCE,
+        publish_ts: T1_PUBLISH,
+        next_key: &next_key,
+    }
+    .digest();
+    let mut rng = SplitMix64(SALT_SEED ^ last);
+    let signature: [u8; WOTS_SIG_LEN] = key_at(last)
+        .sign_at(0, &digest, |b| rng.fill(b))
+        .expect("sign at the last position")
+        .to_bytes();
+    let ix = Instruction::new_with_bytes(
+        h.program_id,
+        &permafrost::instruction::UpdatePrice {
+            seq: last,
+            price: 2,
+            expo: -6,
+            liquidity_usd: 0,
+            source_ts: T1_SOURCE,
+            publish_ts: T1_PUBLISH,
+            next_key,
+            signature,
+        }
+        .data(),
+        permafrost::accounts::UpdatePrice { feed: h.feed }.to_account_metas(None),
+    );
+
+    assert_failed_with(send(&mut h.svm, &h.payer, &[ix]), "MathOverflow");
+
+    // Refused, and nothing applied: the position still holds its own key, so
+    // the feed is stuck rather than reusable.
+    let after = permafrost::Feed::try_deserialize(
+        &mut h.svm.get_account(&h.feed).expect("feed").data.as_slice(),
+    )
+    .expect("deserialize");
+    assert_eq!(after.seq, last, "the position must not have moved");
+    assert_eq!(
+        after.price, 1,
+        "the refused update must not have been applied"
+    );
+    assert_eq!(
+        after.current_key,
+        key_bytes_at(last),
+        "the key for the last position must not have been rotated away"
     );
 }

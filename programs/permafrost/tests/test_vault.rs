@@ -95,7 +95,22 @@ fn load_program(svm: &mut LiteSVM, program_id: Pubkey) {
 }
 
 /// A feed carrying a live price, plus a Hybrid vault pointing at it.
+/// Whether `setup` publishes a price before opening the vault.
+///
+/// `init_feed` leaves `price` and `publish_ts` at zero. A vault opened against
+/// such a feed is the "initialised but never updated" case from
+/// `docs/threat-model.md`, and it needs its own harness because every other
+/// test wants a feed the cap can actually price against.
+enum FirstPrice {
+    Published,
+    Never,
+}
+
 fn setup() -> Harness {
+    setup_with(FirstPrice::Published)
+}
+
+fn setup_with(first_price: FirstPrice) -> Harness {
     let program_id = permafrost::id();
     let mut svm = LiteSVM::new();
     load_program(&mut svm, program_id);
@@ -138,16 +153,18 @@ fn setup() -> Harness {
         )],
     )
     .expect("init_feed");
-    publish_price(
-        &mut svm,
-        &payer,
-        program_id,
-        &feed,
-        0,
-        PRICE,
-        EXPO,
-        FEED_PUBLISH_TS,
-    );
+    if matches!(first_price, FirstPrice::Published) {
+        publish_price(
+            &mut svm,
+            &payer,
+            program_id,
+            &feed,
+            0,
+            PRICE,
+            EXPO,
+            FEED_PUBLISH_TS,
+        );
+    }
 
     // --- vault
     let vault_key0 = vault_key_bytes_at(0);
@@ -701,6 +718,44 @@ fn v4_a_stale_feed_cannot_authorise_a_withdrawal() {
         .get_sysvar::<anchor_lang::solana_program::clock::Clock>();
     clock.unix_timestamp = FEED_PUBLISH_TS + 181;
     h.svm.set_sysvar(&clock);
+    assert_failed_with(
+        send_signed(
+            &mut h.svm,
+            &h.payer,
+            &h.owner,
+            &[withdraw_ed25519_ix(
+                h.program_id,
+                h.owner.pubkey(),
+                h.vault,
+                h.feed,
+                LAMPORTS_PER_SOL,
+            )],
+        ),
+        "StalePrice",
+    );
+}
+
+#[test]
+fn v4_a_feed_that_was_never_updated_cannot_authorise_a_withdrawal() {
+    let mut h = setup_with(FirstPrice::Never);
+    deposit(&mut h, 10 * LAMPORTS_PER_SOL);
+
+    // The staleness guard has two clauses and only the age one had a test. The
+    // age clause does not fire here: `publish_ts` is 0 and the clock is near the
+    // epoch, so `now - 0` is well inside MAX_STALENESS_SECS. Asserting that
+    // first, because otherwise a pass would prove nothing about the clause this
+    // test exists for -- `publish_ts > 0` is the only thing refusing a
+    // withdrawal priced against a feed that never carried a price.
+    let clock = h
+        .svm
+        .get_sysvar::<anchor_lang::solana_program::clock::Clock>();
+    assert!(
+        clock.unix_timestamp <= 180,
+        "clock is {}, so the age clause would refuse this on its own and the \
+         test would not exercise `publish_ts > 0`",
+        clock.unix_timestamp
+    );
+
     assert_failed_with(
         send_signed(
             &mut h.svm,

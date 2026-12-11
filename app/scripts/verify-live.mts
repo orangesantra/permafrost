@@ -18,6 +18,8 @@ import { api } from '../src/lib/api.js';
 import { decodePayload, verifyAttestation } from '../src/lib/attestation.js';
 import { readFeed } from '../src/lib/chain.js';
 import { hex, unhex } from '../src/lib/hex.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
 
 let pass = 0;
 let fail = 0;
@@ -209,6 +211,79 @@ console.log('Chain comparison states, forced');
       'the right position with a different price is still a failure',
       wrongPrice?.state === 'fail' && /signed price/.test(wrongPrice.detail),
       `got ${wrongPrice?.state}: ${wrongPrice?.detail}`,
+    );
+  }
+  console.log('');
+}
+
+// The publisher-identity binding, forced.
+//
+// `publisher_id` on the feed account is keccak256 of the publisher's ML-DSA key,
+// and the page recomputes it from the key it was *served*. That binding is the
+// only thing standing between a real attestation and a forged one that is
+// internally consistent: an attacker who serves their own ML-DSA key and signs
+// the same payload with it produces an attestation whose ML-DSA check passes.
+// Nothing tested the branch that catches it, so it is constructed here with a
+// genuine keypair rather than a corrupted key -- a corrupted key would fail the
+// signature check too, and prove nothing about the binding.
+console.log('Publisher identity binding, forced');
+{
+  const { attestation, chainFeed, signingKeyHex } = await once(feeds[0]!.slug);
+  if (!chainFeed) {
+    check('forced identity: feed account available', false, 'RPC read failed');
+  } else {
+    const impostor = ml_dsa65.keygen();
+    const payload = unhex(attestation.payload_hex);
+    const forged = {
+      ...attestation,
+      mldsa_public_key: hex(impostor.publicKey),
+      mldsa_signature: hex(ml_dsa65.sign(payload, impostor.secretKey)),
+    };
+    const checks = verifyAttestation({
+      attestation: forged,
+      feed: chainFeed,
+      signingKeyHex,
+      wotsVerify,
+    }).checks;
+    const at = (id: string) => checks.find((c) => c.id === id);
+
+    // The forgery has to be a real forgery, or the next assertion is hollow.
+    check(
+      'a substituted ML-DSA key signs the same payload convincingly',
+      at('mldsa')?.state === 'pass',
+      `mldsa check says ${at('mldsa')?.state}: ${at('mldsa')?.detail}`,
+    );
+    check(
+      'and the publisher-identity check is what rejects it',
+      at('publisher')?.state === 'fail',
+      `publisher check says ${at('publisher')?.state}: ${at('publisher')?.detail}`,
+    );
+    check(
+      'and it names the mismatch rather than blaming the signature',
+      /does not match the on-chain publisher ID/.test(at('publisher')?.title ?? ''),
+      at('publisher')?.title,
+    );
+    check(
+      'the verification as a whole does not pass',
+      verifyAttestation({ attestation: forged, feed: chainFeed, signingKeyHex, wotsVerify })
+        .checks.every((c) => c.ok) === false,
+    );
+
+    // The honest key still binds, against the same account.
+    check(
+      'the real key still matches the id the feed account stores',
+      hex(keccak_256(unhex(attestation.mldsa_public_key))) === chainFeed.publisherId,
+    );
+
+    // An unreadable account is not a mismatch: it is an unknown, and saying
+    // "does not match" there would accuse the publisher of an RPC failure.
+    const noFeed = verifyAttestation({ attestation, feed: null, signingKeyHex, wotsVerify }).checks.find(
+      (c) => c.id === 'publisher',
+    );
+    check(
+      'an unreadable feed account is reported as unknown, not as a mismatch',
+      noFeed?.ok === false && /Could not read the feed account/.test(noFeed?.title ?? ''),
+      noFeed?.title,
     );
   }
   console.log('');

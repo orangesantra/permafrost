@@ -4,6 +4,15 @@
 # (see ../../CLAUDE.md, docs/decisions.md D10).
 [workspace]
 
+# The root workspace sets this, but a separate workspace root does not inherit
+# it, so without this block every arithmetic op in the publisher loses its
+# overflow check in a release build -- including `seq + 1` on a Winternitz key
+# position, where wrapping would re-derive a key that has already signed.
+# `CLAUDE.md` rule 6 says checked math only; this is what puts it in force here.
+[profile.release]
+overflow-checks = true
+
+
 [package]
 name = "oracle-publisher"
 version = "0.1.0"

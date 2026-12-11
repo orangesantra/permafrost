@@ -94,8 +94,16 @@ pub fn handle_update_price(
     feed.last_update_slot = clock.slot;
     // The signature just verified commits to `next_key`, so the key that signed
     // it is now dead and only position `seq + 1` can act next.
+    //
+    // `checked_add`, not `saturating_add`: saturating at `u64::MAX` would leave
+    // `seq` unchanged, so `seq == feed.seq` would match again and a second
+    // signature would be accepted at a position already spent. Two signatures
+    // at one Winternitz position let anyone forge a third. The position is
+    // unreachable -- 2^64 updates is longer than the universe has run -- but
+    // the consequence is the one thing this design exists to prevent, and the
+    // vault handlers already spell it this way.
     feed.current_key = next_key;
-    feed.seq = seq.saturating_add(1);
+    feed.seq = seq.checked_add(1).ok_or(PermafrostError::MathOverflow)?;
 
     emit!(PriceUpdated {
         feed: feed_address,

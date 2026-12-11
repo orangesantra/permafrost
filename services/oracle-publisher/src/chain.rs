@@ -456,6 +456,67 @@ mod tests {
     }
 
     #[test]
+    fn h5_a_rebroadcast_changes_the_blockhash_and_nothing_signed() {
+        // The stuck-pending case from `docs/threat-model.md`: when a
+        // transaction never confirms, the publisher retries the *stored*
+        // payload with a fresh blockhash forever rather than signing again,
+        // because two signatures at one Winternitz position let anyone forge a
+        // third. That makes this the property the whole retry design rests on,
+        // so it is pinned here: the instruction data must be byte-identical
+        // across retries, and only the blockhash may differ.
+        let program_id = parse_pubkey("D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD").unwrap();
+        let feed = Pubkey::new_unique();
+        let payer = payer();
+        let next_key = [0xAB; WOTS_KEY_LEN];
+        let signature = [0xCD; WOTS_SIG_LEN];
+        let build = |blockhash| {
+            update_price_tx(
+                &program_id,
+                &feed,
+                &payer,
+                blockhash,
+                7,
+                132_218_473,
+                -6,
+                4_367_414,
+                1_765_238_400,
+                1_765_238_430,
+                &next_key,
+                &signature,
+            )
+            .unwrap()
+            .0
+        };
+
+        let first = build(Hash::default());
+        let again = build(Hash::new_from_array([0x5A; 32]));
+
+        let ix_of = |tx: &VersionedTransaction| tx.message.instructions().to_vec();
+        assert_eq!(
+            ix_of(&first),
+            ix_of(&again),
+            "a retry re-derived the instruction data; nothing signed may change between retries"
+        );
+        assert_ne!(
+            first.message.recent_blockhash(),
+            again.message.recent_blockhash(),
+            "a retry must carry a fresh blockhash or it expires the same way"
+        );
+
+        // And the signature that goes out is the stored one, not a fresh one.
+        let data = &ix_of(&first)
+            .iter()
+            .max_by_key(|ix| ix.data.len())
+            .expect("an instruction")
+            .data
+            .clone();
+        assert!(
+            data.windows(WOTS_SIG_LEN).any(|w| w == signature),
+            "the stored Winternitz signature is not the one being broadcast"
+        );
+    }
+
+    #[test]
     fn h2_init_feed_fits_too() {
         let program_id = parse_pubkey("D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD").unwrap();
         let feed = Pubkey::new_unique();
