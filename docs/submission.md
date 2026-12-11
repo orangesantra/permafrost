@@ -194,6 +194,17 @@ tunnel, and the CORS preflight returns `access-control-allow-origin: *` with
 enforces, and all the app issues. After the redeploy, the tunnel hostname is
 present in the served chunks and `127.0.0.1` is absent from all nine.
 
+**The scanner reads mainnet through the publisher, not directly.** `/` scans a
+wallet for quantum-exposed holdings, which means reading mainnet balances —
+CoinGecko prices mainnet mints, so a devnet balance has no price to look up. It
+used to do that straight from the browser against the shared public endpoint,
+which answers a handful of requests and then returns `403`, so the page failed
+for everyone. Setting `NEXT_PUBLIC_SCAN_RPC_URL` to a keyed endpoint is the
+obvious fix and the wrong one: that value is compiled into the client bundle, so
+it publishes the key. The publisher now exposes `POST /rpc`, configured by
+`SCAN_RPC_URL` in its own environment, forwarding only the three read methods
+the scanner calls. See `docs/threat-model.md` §7 for what bounds it.
+
 The alternative — actually hosting the publisher — stays unattempted on purpose.
 It is a long-running process that holds the signing seeds and keeps
 `publisher-state/` on disk, and, the part that matters, **it must be a

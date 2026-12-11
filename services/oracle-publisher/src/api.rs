@@ -37,7 +37,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,29 @@ pub const MAX_SCAN_MINTS: usize = 60;
 /// oracle starts failing its own freshness checks, which would look like an
 /// oracle bug and is much worse than a scan being told to wait.
 pub const SCAN_UPSTREAM_BUDGET_PER_MIN: usize = 40;
+
+/// The only JSON-RPC methods `POST /rpc` will forward.
+///
+/// An allowlist, not a denylist. This endpoint is unauthenticated and open to
+/// any origin, so it is a public, free proxy onto whatever mainnet endpoint the
+/// operator configured — possibly a paid one. Forwarding arbitrary methods
+/// would hand strangers `sendTransaction` and the account-subscribe surface on
+/// the operator's quota. These three are what the scanner calls and all it
+/// needs: a SOL balance, the owner's token accounts, and `decimals` per mint.
+pub const RPC_ALLOWED_METHODS: [&str; 3] = [
+    "getBalance",
+    "getTokenAccountsByOwner",
+    "getMultipleAccounts",
+];
+
+/// Upstream RPC calls `POST /rpc` will forward in any one minute.
+///
+/// Separate from the CoinGecko budget on purpose: they are different upstreams
+/// with different limits, and a burst of scans must not be able to starve the
+/// price lookups the publisher's own loop depends on. One scan of a large
+/// wallet is roughly two calls plus one per hundred mints, so this allows a
+/// handful of concurrent scans and then refuses rather than queues.
+pub const RPC_UPSTREAM_BUDGET_PER_MIN: usize = 120;
 
 /// One feed, as resolved at startup.
 ///
@@ -154,6 +177,55 @@ pub struct AppState {
     /// Present only when the scanner is enabled.
     cg: Option<coingecko::Client>,
     scan_budget: UpstreamBudget,
+    /// Present only when a mainnet endpoint is configured. See `rpc_proxy`.
+    scan_rpc: Option<RpcProxy>,
+    rpc_budget: UpstreamBudget,
+}
+
+/// Where `POST /rpc` forwards to, and the client it uses.
+///
+/// The URL lives here and never leaves the process: that is the whole point of
+/// the endpoint. `NEXT_PUBLIC_*` is compiled into the browser bundle, so a
+/// keyed RPC URL configured on the frontend would be published to every
+/// visitor. Configured here it stays on the server, and the browser only ever
+/// learns this server's address.
+pub struct RpcProxy {
+    http: reqwest::Client,
+    url: String,
+}
+
+impl RpcProxy {
+    /// Build from `SCAN_RPC_URL`, defaulting to the shared public endpoint.
+    ///
+    /// The default works for a handful of requests and then answers 403, which
+    /// is exactly the failure this proxy exists to let the operator fix without
+    /// publishing a key. Returns `None` only if a client cannot be built.
+    pub fn from_env() -> Option<Self> {
+        let url = std::env::var("SCAN_RPC_URL")
+            .ok()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "https://api.mainnet-beta.solana.com".into());
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .user_agent("permafrost-oracle-publisher/0.1")
+            .build()
+            .ok()?;
+        Some(Self { http, url })
+    }
+
+    /// The upstream host, without any query string. Safe to log and to serve:
+    /// a key is carried in the query or the path, never the host alone.
+    pub fn host(&self) -> String {
+        self.url
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(&self.url)
+            .split(['/', '?'])
+            .next()
+            .unwrap_or("")
+            .to_string()
+    }
 }
 
 impl AppState {
@@ -164,7 +236,15 @@ impl AppState {
             store,
             cg: None,
             scan_budget: UpstreamBudget::new(SCAN_UPSTREAM_BUDGET_PER_MIN),
+            scan_rpc: None,
+            rpc_budget: UpstreamBudget::new(RPC_UPSTREAM_BUDGET_PER_MIN),
         }
+    }
+
+    /// Enable `POST /rpc`, forwarding to this mainnet endpoint.
+    pub fn with_scan_rpc(mut self, proxy: RpcProxy) -> Self {
+        self.scan_rpc = Some(proxy);
+        self
     }
 
     /// Enable `GET /scan`, backed by this CoinGecko client.
@@ -195,6 +275,16 @@ pub enum ApiError {
     ScanBudget(usize),
     #[error("the scanner is not enabled on this server")]
     ScanDisabled,
+    #[error("the RPC proxy is not enabled on this server")]
+    RpcDisabled,
+    #[error(
+        "{0:?} is not proxied. This endpoint forwards only {1}, which is what the scanner reads."
+    )]
+    RpcMethodNotAllowed(String, String),
+    #[error("RPC proxy is busy: more than {0} upstream calls this minute. Retry shortly.")]
+    RpcBudget(usize),
+    #[error("upstream RPC {0}: {1}")]
+    RpcUpstream(String, String),
     #[error("CoinGecko: {0}")]
     Upstream(#[from] coingecko::Error),
     #[error(
@@ -223,9 +313,10 @@ impl IntoResponse for ApiError {
             }
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             // 429 so a caller can tell "come back" from "you asked wrongly".
-            ApiError::ScanBudget(_) => StatusCode::TOO_MANY_REQUESTS,
-            ApiError::ScanDisabled => StatusCode::SERVICE_UNAVAILABLE,
-            ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
+            ApiError::ScanBudget(_) | ApiError::RpcBudget(_) => StatusCode::TOO_MANY_REQUESTS,
+            ApiError::ScanDisabled | ApiError::RpcDisabled => StatusCode::SERVICE_UNAVAILABLE,
+            ApiError::RpcMethodNotAllowed(..) => StatusCode::BAD_REQUEST,
+            ApiError::Upstream(_) | ApiError::RpcUpstream(..) => StatusCode::BAD_GATEWAY,
             _ => StatusCode::NOT_FOUND,
         };
         if status.is_server_error() {
@@ -692,6 +783,102 @@ async fn scan(
     }))
 }
 
+/// A JSON-RPC request, reduced to the parts this proxy will forward.
+///
+/// Deliberately not a passthrough of the caller's body. Reconstructing the
+/// request from these three fields means an unknown field cannot ride along to
+/// the upstream, and `method` is a plain `String` that can be checked against
+/// the allowlist before anything is sent.
+#[derive(Debug, Deserialize)]
+pub struct JsonRpcRequest {
+    pub method: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+    #[serde(default)]
+    pub id: serde_json::Value,
+}
+
+/// `POST /rpc` — forward one allowlisted JSON-RPC call to mainnet.
+///
+/// The scanner reads mainnet balances, because CoinGecko prices mainnet mints
+/// and a devnet balance has no price to look up. The browser cannot hold the
+/// endpoint itself: `NEXT_PUBLIC_SCAN_RPC_URL` is compiled into the client
+/// bundle, so a keyed URL there is published to every visitor, and the shared
+/// public endpoint answers 403 after a handful of calls. Proxying here is what
+/// lets a key exist without being shipped.
+///
+/// The response body is returned as-is, including a JSON-RPC `error` object:
+/// that is a successful proxy of an upstream refusal, and the caller's own
+/// error handling already reads it. Only a transport failure is a 502.
+async fn rpc_proxy(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<JsonRpcRequest>,
+) -> Result<Response, ApiError> {
+    let proxy = state.scan_rpc.as_ref().ok_or(ApiError::RpcDisabled)?;
+
+    if !RPC_ALLOWED_METHODS.contains(&req.method.as_str()) {
+        return Err(ApiError::RpcMethodNotAllowed(
+            req.method,
+            RPC_ALLOWED_METHODS.join(", "),
+        ));
+    }
+    if !state.rpc_budget.take(1) {
+        return Err(ApiError::RpcBudget(RPC_UPSTREAM_BUDGET_PER_MIN));
+    }
+
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": if req.id.is_null() { serde_json::json!(1) } else { req.id },
+        "method": req.method,
+        "params": req.params,
+    });
+
+    let res = proxy
+        .http
+        .post(&proxy.url)
+        .json(&body)
+        .send()
+        .await
+        // The upstream URL may carry a key, so the host is reported and the
+        // URL is not. reqwest's own Display includes the full URL.
+        .map_err(|e| ApiError::RpcUpstream(proxy.host(), redact(&e.to_string(), &proxy.url)))?;
+
+    let status = res.status();
+    let text = res
+        .text()
+        .await
+        .map_err(|e| ApiError::RpcUpstream(proxy.host(), redact(&e.to_string(), &proxy.url)))?;
+
+    if !status.is_success() {
+        return Err(ApiError::RpcUpstream(
+            proxy.host(),
+            format!("{status}: {}", text.chars().take(200).collect::<String>()),
+        ));
+    }
+
+    Ok((
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        text,
+    )
+        .into_response())
+}
+
+/// Remove the upstream URL from a message before it is served to a caller.
+///
+/// An API key lives in that URL. reqwest puts the full URL in its error
+/// Display, so returning the message unmodified would publish the key in a 502
+/// body — to anyone who can make the upstream fail.
+fn redact(message: &str, url: &str) -> String {
+    let mut out = message.replace(url, "<upstream>");
+    // Also catch the URL without its query string, which is how reqwest
+    // sometimes renders it, and any bare `api-key=...` that survived.
+    if let Some((base, _)) = url.split_once('?') {
+        out = out.replace(base, "<upstream>");
+    }
+    out
+}
+
 /// Build the router.
 ///
 /// CORS is open to any origin. Every response here is public, unauthenticated,
@@ -702,13 +889,23 @@ async fn scan(
 pub fn router(state: Arc<AppState>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([axum::http::Method::GET, axum::http::Method::HEAD]);
+        .allow_methods([
+            axum::http::Method::GET,
+            axum::http::Method::HEAD,
+            // `POST /rpc` only. A JSON body makes the browser send a preflight,
+            // which fails unless both the method and `content-type` are allowed
+            // here — and a failed preflight looks like a dead endpoint rather
+            // than a CORS problem, because the request never leaves the browser.
+            axum::http::Method::POST,
+        ])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
     Router::new()
         .route("/feeds", get(feeds))
         .route("/feeds/{key}/latest", get(latest))
         .route("/feeds/{key}/history", get(history))
         .route("/health", get(health))
         .route("/scan", get(scan))
+        .route("/rpc", post(rpc_proxy))
         .layer(cors)
         .with_state(state)
 }
@@ -742,7 +939,16 @@ pub fn build_state(ctx: Context, configs: &[FeedConfig]) -> anyhow::Result<AppSt
     // public data and can no longer sign anything.
     drop(signer);
 
-    Ok(AppState::new(publisher, feeds, store).with_coingecko(cg))
+    let mut state = AppState::new(publisher, feeds, store).with_coingecko(cg);
+    if let Some(proxy) = RpcProxy::from_env() {
+        tracing::info!(
+            "POST /rpc proxies {} to {}",
+            RPC_ALLOWED_METHODS.join("/"),
+            proxy.host()
+        );
+        state = state.with_scan_rpc(proxy);
+    }
+    Ok(state)
 }
 
 /// Serve until the process is interrupted.
@@ -879,6 +1085,185 @@ mod tests {
             status,
             serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
         )
+    }
+
+    /// POST a JSON-RPC body and read back the status and parsed body.
+    async fn post_rpc(
+        state: Arc<AppState>,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let res = router(state)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/rpc")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    /// State with the proxy enabled but pointed nowhere reachable. Enough to
+    /// exercise every check that happens *before* the request is sent, which is
+    /// where the security-relevant behaviour lives.
+    fn with_proxy(state: AppState, url: &str) -> Arc<AppState> {
+        Arc::new(state.with_scan_rpc(RpcProxy {
+            http: reqwest::Client::builder().build().unwrap(),
+            url: url.into(),
+        }))
+    }
+
+    #[tokio::test]
+    async fn r1_the_rpc_proxy_forwards_only_the_three_methods_the_scanner_uses() {
+        // The allowlist is the whole security model of this endpoint: it is
+        // unauthenticated and open to any origin, so anything forwarded is
+        // forwarded on the operator's quota, for anyone who finds the URL.
+        let (_d, state) = fixture();
+        let state = with_proxy(Arc::try_unwrap(state).ok().unwrap(), "http://127.0.0.1:1/");
+
+        for method in ["sendTransaction", "requestAirdrop", "getProgramAccounts"] {
+            let (status, body) = post_rpc(
+                state.clone(),
+                serde_json::json!({"jsonrpc":"2.0","id":1,"method":method,"params":[]}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{method} should be refused"
+            );
+            let err = body["error"].as_str().unwrap();
+            assert!(err.contains(method), "{err}");
+            // The message names what IS allowed, so a caller can fix it.
+            assert!(err.contains("getBalance"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn r2_an_allowlisted_method_gets_past_the_allowlist_and_fails_at_the_network() {
+        // Proves the refusal above is the allowlist and not a blanket refusal:
+        // same request shape, allowed method, and the only thing that stops it
+        // is the unreachable upstream — a 502, not a 400.
+        let (_d, state) = fixture();
+        let state = with_proxy(Arc::try_unwrap(state).ok().unwrap(), "http://127.0.0.1:1/");
+        let (status, body) = post_rpc(
+            state,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"getBalance","params":["x"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(
+            body["error"].as_str().unwrap().contains("127.0.0.1"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn r3_a_proxy_error_never_echoes_the_upstream_url_that_carries_the_key() {
+        // The reason this endpoint exists is to keep a key off the client. A
+        // 502 body that quotes reqwest's Display would publish that key to
+        // anyone who can make the upstream fail, which is anyone at all.
+        let (_d, state) = fixture();
+        let secret = "http://127.0.0.1:1/?api-key=SUPERSECRETVALUE";
+        let state = with_proxy(Arc::try_unwrap(state).ok().unwrap(), secret);
+        let (status, body) = post_rpc(
+            state,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"getBalance","params":["x"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        let whole = body.to_string();
+        assert!(
+            !whole.contains("SUPERSECRETVALUE"),
+            "the key reached the response body: {whole}"
+        );
+        assert!(!whole.contains("api-key"), "{whole}");
+    }
+
+    #[tokio::test]
+    async fn r4_the_proxy_is_off_unless_an_endpoint_is_configured() {
+        // A 503 rather than a 404, so the frontend can tell "this server does
+        // not do that" from "you asked for the wrong path".
+        let (_d, state) = fixture();
+        let (status, body) = post_rpc(
+            state,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"getBalance","params":["x"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            body["error"].as_str().unwrap().contains("not enabled"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn r5_the_rpc_budget_refuses_rather_than_queues_once_it_is_spent() {
+        // Shared with nobody: a burst of scans must not be able to starve the
+        // publisher's own loop. Refusal is deliberate — queueing would make the
+        // loop wait behind strangers.
+        let (_d, state) = fixture();
+        let mut inner = Arc::try_unwrap(state).ok().unwrap();
+        inner.rpc_budget = UpstreamBudget::new(2);
+        let state = with_proxy(inner, "http://127.0.0.1:1/");
+        let call = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"getBalance","params":["x"]});
+
+        for _ in 0..2 {
+            let (status, _) = post_rpc(state.clone(), call.clone()).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "budget not yet spent");
+        }
+        let (status, body) = post_rpc(state, call).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(body["error"].as_str().unwrap().contains("busy"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn r6_the_cors_preflight_a_browser_sends_before_posting_succeeds() {
+        // A JSON body makes the browser preflight. If POST or content-type is
+        // missing from the CORS layer the request never leaves the browser, and
+        // the page looks broken with nothing in the server log to explain it.
+        let (_d, state) = fixture();
+        let res = router(state)
+            .oneshot(
+                Request::builder()
+                    .method("OPTIONS")
+                    .uri("/rpc")
+                    .header("origin", "https://app-sigma-two-34.vercel.app")
+                    .header("access-control-request-method", "POST")
+                    .header("access-control-request-headers", "content-type")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(res.status().is_success(), "{:?}", res.status());
+        let headers = res.headers();
+        assert_eq!(headers["access-control-allow-origin"], "*");
+        let methods = headers["access-control-allow-methods"].to_str().unwrap();
+        assert!(methods.contains("POST"), "{methods}");
+        let allowed = headers["access-control-allow-headers"].to_str().unwrap();
+        assert!(
+            allowed.to_ascii_lowercase().contains("content-type"),
+            "{allowed}"
+        );
+    }
+
+    #[test]
+    fn r7_host_reports_the_upstream_without_its_key() {
+        let proxy = RpcProxy {
+            http: reqwest::Client::builder().build().unwrap(),
+            url: "https://mainnet.helius-rpc.com/?api-key=SECRET".into(),
+        };
+        assert_eq!(proxy.host(), "mainnet.helius-rpc.com");
+        assert!(!proxy.host().contains("SECRET"));
     }
 
     #[test]

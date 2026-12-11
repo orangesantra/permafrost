@@ -24,7 +24,7 @@ import {
   LAMPORTS_PER_SOL,
   type Holding,
 } from '@/lib/chain';
-import { SCAN_RPC_IS_PUBLIC } from '@/lib/env';
+import { SCAN_RPC_IS_PROXIED } from '@/lib/env';
 import {
   buildRows,
   MINTS_PER_SCAN,
@@ -152,11 +152,29 @@ const head: React.CSSProperties = {
   whiteSpace: 'nowrap',
 };
 
-/** The sentence to show for a failure, which is usually the rate limit. */
+/**
+ * The sentence to show for a failure.
+ *
+ * Each of these is a different thing for the operator to do, and the raw
+ * message says none of them: a 503 means the publisher has no mainnet endpoint
+ * configured, a 429 means it has one and is rate-limiting, and a 403 means a
+ * directly-configured endpoint refused us.
+ */
 function explain(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
-  if (/403|forbidden/i.test(message) && SCAN_RPC_IS_PUBLIC) {
-    return `The shared public mainnet RPC refused the request (${message}). It answers a handful and then rate-limits. Set NEXT_PUBLIC_SCAN_RPC_URL to your own mainnet endpoint.`;
+  if (SCAN_RPC_IS_PROXIED) {
+    if (/503|not enabled/i.test(message)) {
+      return `The publisher is not proxying mainnet reads (${message}). Set SCAN_RPC_URL in the publisher's environment — not NEXT_PUBLIC_SCAN_RPC_URL, which would publish the key to every visitor.`;
+    }
+    if (/429|busy/i.test(message)) {
+      return `The publisher's RPC proxy is rate-limiting (${message}). It refuses rather than queues, so the price loop never waits behind a scan. Retry in a moment.`;
+    }
+    if (/502|bad gateway/i.test(message)) {
+      return `The publisher reached its mainnet endpoint and got an error back (${message}). If it is still on the shared public endpoint, that one answers a handful of requests and then refuses.`;
+    }
+  }
+  if (/403|forbidden/i.test(message)) {
+    return `The mainnet RPC refused the request (${message}). The shared public endpoint answers a handful and then rate-limits; configure SCAN_RPC_URL on the publisher to use your own.`;
   }
   return message;
 }

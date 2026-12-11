@@ -23,7 +23,7 @@ import {
   TOKEN_PROGRAM,
   TOKEN_2022_PROGRAM,
 } from '../src/lib/chain.js';
-import { SCAN_RPC_IS_PUBLIC, SCAN_RPC_URL } from '../src/lib/env.js';
+import { SCAN_RPC_IS_PROXIED, SCAN_RPC_URL } from '../src/lib/env.js';
 import {
   buildRows,
   MINTS_PER_SCAN,
@@ -134,11 +134,12 @@ console.log('\nmainnet balances');
 check('the example address parses', isAddress(EXAMPLE));
 check('a truncated address does not', !isAddress(EXAMPLE.slice(0, 20)));
 
-if (SCAN_RPC_IS_PUBLIC) {
+if (SCAN_RPC_IS_PROXIED) {
   console.log(
-    'note: NEXT_PUBLIC_SCAN_RPC_URL is unset, so this is the shared public\n' +
-      '      endpoint. It rate-limits after a few requests; a 403 below is that,\n' +
-      '      not a bug in the page.\n',
+    `note: NEXT_PUBLIC_SCAN_RPC_URL is unset, so these reads go through the\n` +
+      `      publisher's proxy at ${SCAN_RPC_URL}. A 503 means the publisher has\n` +
+      `      no SCAN_RPC_URL configured; a 502 usually means it is still on the\n` +
+      `      shared public endpoint, which rate-limits after a few requests.\n`,
   );
 }
 

@@ -267,3 +267,47 @@ against the old binary for exactly this reason, which is the same trap
 `CLAUDE.md` documents for `cargo build-sbf` leaving a stale artifact in place.
 `cargo test` after editing the program and before rebuilding it is not a test of
 what you just wrote.
+
+## 7. The RPC proxy, added 2026-12-12
+
+The scanner reads mainnet balances, because CoinGecko prices mainnet mints and a
+devnet balance has no price to look up. It did that straight from the browser
+against `api.mainnet-beta.solana.com`, which answers a handful of requests and
+then returns a bare `403` — so the scanner failed for every visitor, including
+on the deployed site.
+
+The obvious fix is the wrong one. `NEXT_PUBLIC_SCAN_RPC_URL` is **compiled into
+the client bundle**: setting it to a keyed endpoint publishes that key to
+everyone who loads the page. The project already refuses that trade for
+`NEXT_PUBLIC_RPC_URL`, and §6 verified no chunk carries a key. So the endpoint
+moved to the server instead, as `POST /rpc` on the publisher, configured by
+`SCAN_RPC_URL` in the publisher's own environment.
+
+That adds an unauthenticated, any-origin, public endpoint that spends the
+operator's RPC quota. Three things bound it:
+
+**An allowlist, not a denylist.** `getBalance`, `getTokenAccountsByOwner`,
+`getMultipleAccounts` — what the scanner calls and nothing else. A denylist
+would eventually forward `sendTransaction` or a subscription method to
+somebody's paid endpoint. Reconstructing the upstream request from three parsed
+fields, rather than forwarding the caller's body, means an unknown field cannot
+ride along either.
+
+**Its own budget.** 120 upstream calls a minute, separate from the CoinGecko
+budget, and a hard refusal rather than a queue. Shared, a burst of scans could
+starve the publishing loop's own price lookups; queued, the loop would wait
+behind strangers. Over budget is a 429.
+
+**The upstream URL never appears in a response.** `reqwest` puts the full URL in
+its error `Display`, so returning a transport error unmodified would publish the
+API key in a 502 body — to anyone who can make the upstream fail, which is
+anyone at all. `redact` strips it, `host()` reports the hostname alone, and
+`r3_a_proxy_error_never_echoes_the_upstream_url_that_carries_the_key` asserts a
+planted secret is absent from the served body.
+
+**What this does not fix.** The proxy still spends one operator's quota for all
+callers, so a determined stranger can exhaust it and make the scanner fail for
+everyone — a denial of service against a read-only page, bounded per minute and
+costing the operator nothing but rate limit. There is no per-caller limit and no
+authentication, which is the right trade for a public demo and the wrong one for
+anything with a bill attached.

@@ -328,12 +328,12 @@ milliseconds of signing is invisible next to it.
 
 ## Test status
 
-**145 Rust tests, 0 failed**, 2026-12-11 — but they need *two* commands, and
+**152 Rust tests, 0 failed**, 2026-12-12 — but they need *two* commands, and
 this table used to list only the first:
 
 ```sh
 cargo test --workspace                              # 63
-(cd services/oracle-publisher && cargo test)        # 82
+(cd services/oracle-publisher && cargo test)        # 89
 ```
 
 The publisher is its own workspace root, deliberately: its `reqwest`, `tokio`
@@ -353,8 +353,8 @@ this doc claimed 61 tests for a project that had 143.
 | `pq-core` `tests/interop_vectors.rs` | 4 |
 | `pq-core` doctest | 1 |
 | **root workspace** | **63** |
-| `oracle-publisher` unit (`src/lib.rs`) | 82 |
-| **publisher workspace** | **82** |
+| `oracle-publisher` unit (`src/lib.rs`) | 89 |
+| **publisher workspace** | **89** |
 
 The two gate crates under `gates/*/rust` are separate again and run from
 `./gates/g2-mldsa/run.sh` and `./gates/g3-wasm/run.sh`.
