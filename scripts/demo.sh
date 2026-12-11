@@ -206,7 +206,22 @@ echo "  $present feed(s) live."
 
 echo "Starting services..."
 
-if pgrep -f 'oracle-publisher run' >/dev/null 2>&1; then
+# After the publisher has been moved to a host (docs/hosting.md), this script
+# is the most likely way to accidentally start a second signing loop: it is the
+# one command anybody runs without thinking. Two loops on one seed both sign at
+# the on-chain `seq`, and two signatures from one Winternitz key let anyone
+# forge a third. Set PERMAFROST_PUBLISHER_HOSTED=1 in .env at cutover and this
+# refuses rather than reasons about it.
+if [[ "${PERMAFROST_PUBLISHER_HOSTED:-}" == "1" ]]; then
+  echo "  publisher loop: NOT started -- PERMAFROST_PUBLISHER_HOSTED=1."
+  echo "    The hosted publisher is the only one allowed to sign. Starting a"
+  echo "    second loop on this seed would sign a position the host is also"
+  echo "    signing, and that is the one mistake with no recovery."
+  echo "    Unset it only if the host has been permanently stopped first."
+# `ps -eo pid,args`, not `pgrep -f`: inside a command substitution, pgrep -f
+# matches its own command line and reports a loop that is not running. That
+# false positive hid a dead publisher for an hour on 2026-12-12.
+elif ps -eo pid,args | grep -qE 'oracle-publisher run$'; then
   echo "  publisher loop: already running, reusing it (see the note at the top)"
 else
   start "publisher loop" "$LOG_DIR/publisher.log" "$PUBLISHER" run
