@@ -89,6 +89,51 @@ traffic — so it is handled rather than configured.
 The repo is private, so Render needs GitHub access granted to it before the
 blueprint can read this file.
 
+## 2c. Railway
+
+Railway is the cheaper of the two and, more usefully, the safer: **a Railway
+service with a Volume cannot run replicas.** The platform refuses the one
+mistake this document is written to prevent, rather than leaving it to a
+dropdown. Its serverless sleep is also off by default, and even enabled it
+triggers on *outbound* silence for ten minutes — this publisher calls CoinGecko
+every sixty seconds, so it would never qualify.
+
+`railway.json` at the repo root pins `numReplicas: 1`,
+`sleepApplication: false`, the Dockerfile path and the `/health` check.
+
+1. **New Project → Deploy from GitHub repo** → this repo (grant access; it is
+   private).
+2. Railway reads `railway.json` and builds `deploy/Dockerfile` from the repo
+   root. No build command to set.
+3. **Add a Volume**, mount path **`/data`**, size **5 GB** — Hobby's maximum,
+   and the reason is §5a.
+4. **Variables**: everything in §2. Railway injects `PORT`;
+   `deploy/entrypoint.sh` binds it.
+5. Set `PERMAFROST_REFUSE_TO_SIGN=1` for the first deploy, then follow §4.
+
+Measured cost on this workload — 78 MB RSS and 1.9% of a core across both
+processes, debug builds — is roughly $1.91/month at Railway's ~$10/GB-month RAM
+and ~$20/vCPU-month, including a 5 GB volume. That fits inside Hobby's $5
+credit with room to spare.
+
+## 5a. History grows, and nothing prunes it
+
+`publisher-state/history/<slug>.jsonl` is append-only: one attestation per feed
+per interval, about 4.6 KB each. Measured on 2026-12-12 after 55 hours of
+running: 15.3 MB per feed, **73 MB total, about 32 MB/day**.
+
+Nothing deletes old records. A 1 GB volume fills in roughly a month; Railway
+Hobby's 5 GB maximum lasts about five. Size the volume at 5 GB and the
+hackathon is covered several times over, but this is a cliff rather than a
+slope — when the volume fills, writes fail, and the write-ahead record is a
+write.
+
+`read_history` is O(file): it parses every line and discards all but `limit`.
+Measured at 15.3 MB it costs 0.17 s and no observable memory growth, so it is
+not a problem today, but it degrades linearly with the same growth. If this
+outlives the hackathon, the fix is to keep only the last `limit` lines before
+parsing — bounded memory, and the parse cost stops tracking file size.
+
 ## 3. Build and configure
 
 ```sh
