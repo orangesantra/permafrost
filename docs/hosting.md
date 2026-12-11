@@ -134,6 +134,66 @@ not a problem today, but it degrades linearly with the same growth. If this
 outlives the hackathon, the fix is to keep only the last `limit` lines before
 parsing — bounded memory, and the parse cost stops tracking file size.
 
+## 2d. A free always-on VM (Oracle Cloud, GCP, any box)
+
+The only genuinely free way to keep all three pages working with the laptop
+off. Oracle Cloud Always Free and GCP's `e2-micro` are both permanently free
+rather than trial credit.
+
+**Pick the AMD micro, not the ARM A1.** Oracle reclaims *ARM* instances whose
+CPU, network and memory all sit under 10% for seven days, and this publisher —
+78 MB RSS, 1.9% of a core — is under all three. The 1 GB AMD `E2.1.Micro` is
+not subject to that, and 1 GB is twelve times what the process needs.
+
+Two things bite here that a PaaS handled for you:
+
+**HTTPS is mandatory, not polish.** The frontend is served over HTTPS, and a
+browser refuses to call an `http://` endpoint from an `https://` page. The
+request never leaves the browser, so the page looks broken and no server log
+has anything in it. `deploy/vm/Caddyfile` gets a Let's Encrypt certificate
+automatically, which needs a domain pointing at the VM — a free DuckDNS
+subdomain is enough.
+
+**1 GB of RAM will not compile this.** rustc with reqwest, tokio and ml-dsa
+needs more, and the build dies with a bare `signal: 9, SIGKILL` that names
+neither cause nor fix. `deploy/vm/setup.sh` adds a 4 GB swapfile when it sees
+under 2 GB and no swap. The first build then takes 20–40 minutes, once.
+
+### Steps
+
+```sh
+# On the VM:
+git clone https://github.com/<you>/permafrost.git && cd permafrost
+./deploy/vm/setup.sh                      # writes deploy/vm/publisher.env, exits
+vi deploy/vm/publisher.env                # fill in §2; leave REFUSE_TO_SIGN=1
+PERMAFROST_SETUP_CHECK_ONLY=1 ./deploy/vm/setup.sh   # validates config + DNS, changes nothing
+./deploy/vm/setup.sh                      # swap, docker, firewall, build, start
+```
+
+`publisher.env` is written mode 600 and is gitignored. The check-only run is
+worth doing: it refuses on a missing seed or an unresolved domain *before*
+installing docker and allocating a swapfile.
+
+**Open 80 and 443 in both places.** Oracle's Ubuntu images ship iptables rules
+that drop everything but SSH, *on top of* the VCN security list. Opening the
+security list in the web console and stopping there is the most common reason a
+correct deployment is unreachable. `setup.sh` does the host side and reminds
+you about the console side; neither alone is enough.
+
+The publisher's port is deliberately **not** published to the host — Caddy
+reaches it over the compose network. `POST /rpc` is unauthenticated, and an
+open port would make it a free RPC relay for anyone who portscans the IP.
+
+Then §4, unchanged. Point the frontend at `https://<your-domain>` in §4.5.
+
+### Reboots
+
+`restart: unless-stopped` plus `systemctl enable docker` is what brings
+everything back after the VM reboots — which is the entire point of moving off
+the laptop. `setup.sh` enables it.
+
+Never `docker compose up --scale publisher=2`.
+
 ## 3. Build and configure
 
 ```sh

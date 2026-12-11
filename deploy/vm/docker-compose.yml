@@ -1,0 +1,58 @@
+# Publisher + TLS terminator for an always-on VM (Oracle Cloud Always Free,
+# GCP e2-micro, or any box).
+#
+#     docker compose -f deploy/vm/docker-compose.yml up -d --build
+#
+# One publisher. Never `--scale publisher=2`: two loops share one seed, both
+# sign at the on-chain seq, and two signatures from one Winternitz key let
+# anyone forge a third. There is no recovery from that.
+services:
+  publisher:
+    build:
+      # The repo root. pq-core is a path dependency and the root Cargo.toml is
+      # needed to resolve its inherited `edition.workspace`.
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    # Survives VM reboots only if docker itself starts at boot:
+    #     sudo systemctl enable docker
+    env_file:
+      - ./publisher.env
+    volumes:
+      - publisher_state:/data
+    # Not published to the host. Caddy reaches it over the compose network, so
+    # the only ports open to the internet are 80 and 443. An unauthenticated
+    # /rpc proxy on a public port is a free RPC relay for strangers.
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health | grep -q '\"ok\":true'"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    env_file:
+      - ./publisher.env
+    depends_on:
+      - publisher
+
+volumes:
+  # Named, not bind-mounted: the write-ahead record lives here. The publisher
+  # persists a signed payload BEFORE broadcasting so a restart rebroadcasts
+  # those exact bytes rather than signing again at the same key position.
+  # Losing this directory between a broadcast and its confirmation is the one
+  # unrecoverable failure in this project.
+  publisher_state:
+  caddy_data:
+  caddy_config:

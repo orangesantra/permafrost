@@ -1,0 +1,26 @@
+# Automatic HTTPS via Let's Encrypt.
+#
+# This is not optional polish. The frontend is served over HTTPS, and a browser
+# refuses to call an http:// endpoint from an https:// page — the request never
+# leaves the browser, so the page looks broken with nothing in any server log.
+#
+# PUBLISHER_DOMAIN must resolve to this VM's public IP before the first start,
+# or the ACME challenge fails and Caddy serves no certificate. A free DuckDNS
+# subdomain works; so does any domain you own.
+{$PUBLISHER_DOMAIN} {
+	encode zstd gzip
+
+	# The publisher sets its own permissive CORS headers — the API is public,
+	# read-only, unauthenticated data that is already on a public chain. Caddy
+	# must not add a second set: duplicate Access-Control-Allow-Origin headers
+	# are rejected by browsers as invalid, which fails every request while
+	# curl, which does not care, keeps working.
+	reverse_proxy publisher:8080
+
+	log {
+		output file /data/access.log {
+			roll_size 10mb
+			roll_keep 3
+		}
+	}
+}

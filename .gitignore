@@ -41,3 +41,4 @@ app/.wasm-node/
 
 # scripts/demo.sh writes one log per service here.
 .demo-logs/
+deploy/vm/publisher.env
