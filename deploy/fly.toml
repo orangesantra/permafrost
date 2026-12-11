@@ -1,0 +1,61 @@
+# Fly.io config for the publisher. Adapt freely — nothing here is Fly-specific
+# except the key names; Railway, Render or a VPS need the same four things: one
+# replica, a persistent volume at /data, the secrets, and port 8080.
+#
+#     fly launch --no-deploy --copy-config --config deploy/fly.toml
+#     fly volumes create permafrost_state --size 1 --region <your region>
+#     fly secrets set ...          # see docs/hosting.md — never from this file
+#     fly deploy --config deploy/fly.toml --dockerfile deploy/Dockerfile
+#
+# Set `app` to your own name before the first deploy.
+app = "permafrost-publisher"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  PUBLISH_INTERVAL_SECS = "60"
+  PUBLISHER_STATE_DIR = "/data"
+  FEEDS_CONFIG = "/app/feeds.toml"
+  API_BIND = "0.0.0.0:8080"
+  PROGRAM_ID = "D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD"
+
+[mounts]
+  source = "permafrost_state"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # BOTH false, and this is the whole point of the file.
+  #
+  # Autostop would suspend the machine when the API is idle, which also stops
+  # the signing loop — the feeds would go stale exactly when nobody is looking,
+  # then resume. Autostart would bring it back on an inbound request, which
+  # means a *request* could start a second signing loop. One seed, one loop,
+  # always: two signatures at one Winternitz key position let anyone forge a
+  # third.
+  auto_stop_machines = false
+  auto_start_machines = false
+  min_machines_running = 1
+
+  # Hard ceiling of one. Scaling this out is the one unrecoverable mistake in
+  # this project.
+  [http_service.concurrency]
+    type = "requests"
+    hard_limit = 200
+    soft_limit = 150
+
+[[http_service.checks]]
+  # /health reports per-feed staleness, so this catches a signing loop that
+  # died while the API kept answering.
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "60s"
+  method = "GET"
+  path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

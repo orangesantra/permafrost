@@ -1,0 +1,194 @@
+# Hosting the publisher
+
+The frontend is on Vercel and the program is on devnet, but the publisher runs
+on a laptop. When that laptop sleeps — or WSL restarts, which it did at
+2026-12-12 01:45 — the signing loop, the API and the tunnel all stop together.
+This is how to move it somewhere that does not sleep.
+
+**Read §1 before running anything.** The cutover has exactly one unrecoverable
+mistake in it, and it is easy to make by accident.
+
+---
+
+## 1. The one rule: never two signing loops
+
+The publisher derives each Winternitz key as `KDF(seed, feed_id, seq)`, and
+`seq` is read **from the chain**, not from a local counter. That is what makes
+a crash safe: a restarted publisher reads the same `seq` and re-signs the same
+position only if nothing landed.
+
+It is also what makes two publishers catastrophic. Both read `seq = N`, both
+sign *different* payloads at position N, and a Winternitz key that signs twice
+leaks enough to forge a third signature. There is no recovery: the feed is
+permanently forgeable and the only fix is a new seed and new feed addresses.
+
+So the migration is not "start the new one and turn off the old one". It is:
+
+```
+stop the old one  →  prove nothing is in flight  →  start the new one
+```
+
+The dangerous window is a signature that was signed and broadcast but has not
+yet confirmed. If it lands *after* the hosted publisher reads `seq`, both have
+signed position N. §4 is written to close that window; do not shorten it.
+
+---
+
+## 2. What moves
+
+| Thing | Where it is now | How it travels |
+|---|---|---|
+| `ORACLE_WOTS_SEED_HEX` | `.env` | host secret |
+| `ORACLE_MLDSA_SEED_HEX` | `.env` | host secret |
+| relayer keypair | `keys/relayer.json` | host secret as `RELAYER_KEYPAIR_JSON` (the same 64-number JSON array, pasted as a value) |
+| `COINGECKO_API_KEY`, `COINGECKO_BASE_URL`, `COINGECKO_KEY_HEADER` | `.env` | host secrets |
+| `SOLANA_RPC_URL` | `.env` | host secret (it may carry a key) |
+| `SCAN_RPC_URL` | `.env` | host secret — mainnet, for `POST /rpc` |
+| `publisher-state/` | laptop disk | **optional**, see §5 |
+| `feeds.toml` | repo | baked into the image |
+| `PROGRAM_ID` | `.env` | already in `fly.toml` |
+
+`RELAYER_KEYPAIR_JSON` exists because hosts hand out environment variables, not
+files. `chain::load_payer` prefers it and falls back to the path, so nothing
+changes locally. Neither branch ever logs the value.
+
+**Be honest about what this costs.** The signing seeds move onto a machine you
+do not own. For a devnet oracle with no value behind it that is a reasonable
+trade for not depending on a laptop — but it is a real one, and it is not
+reversible by deleting the secret later. If the host is compromised, whoever
+holds the seed can sign prices for these feeds forever.
+
+---
+
+## 3. Build and configure
+
+```sh
+fly launch --no-deploy --copy-config --config deploy/fly.toml   # set your own app name
+fly volumes create permafrost_state --size 1 --region <region>
+```
+
+Then the secrets. **Type these in your own shell** — do not put them in a
+script, a commit, or this file:
+
+```sh
+fly secrets set \
+  ORACLE_WOTS_SEED_HEX=... \
+  ORACLE_MLDSA_SEED_HEX=... \
+  COINGECKO_API_KEY=... \
+  COINGECKO_BASE_URL=https://pro-api.coingecko.com/api/v3 \
+  COINGECKO_KEY_HEADER=x-cg-pro-api-key \
+  SOLANA_RPC_URL=... \
+  SCAN_RPC_URL=...
+
+fly secrets set RELAYER_KEYPAIR_JSON="$(cat keys/relayer.json)"
+```
+
+`fly.toml` already sets `auto_stop_machines = false` and
+`auto_start_machines = false`. **Leave them false.** Autostop would suspend the
+signing loop whenever the API went idle; autostart means an inbound HTTP
+request could bring a second signing loop up. Never run `fly scale count 2`.
+
+---
+
+## 4. The cutover
+
+### 4.1 Smoke-test the host while the laptop still signs
+
+Deploy with signing disabled, so there is no window where both are live:
+
+```sh
+fly secrets set PERMAFROST_REFUSE_TO_SIGN=1
+fly deploy --config deploy/fly.toml --dockerfile deploy/Dockerfile
+fly open /health
+```
+
+`/health` should list all five feeds, reading the chain. The API serves; the
+loop does not start. Check `/feeds` shows the **same `publisher_id`** as your
+laptop does — a different one means a different seed, and the hosted publisher
+would be writing to feeds nobody is watching.
+
+### 4.2 Stop the laptop's loop
+
+```sh
+pkill -f 'oracle-publisher run'
+ps -eo pid,args | grep 'oracle-publisher run' | grep -v grep   # must be empty
+```
+
+Use `ps -eo pid,args`, not `pgrep -f`: a `pgrep -f oracle-publisher` inside a
+command substitution matches *its own command line* and reports a process that
+is not there. That false positive cost an hour on 2026-12-12.
+
+### 4.3 Prove nothing is in flight
+
+Wait **two full publish intervals** (120 s at the default), then read each
+feed's `seq` twice, 60 seconds apart:
+
+```sh
+curl -s https://<your-app>.fly.dev/health | python3 -m json.tool | grep -E 'label|seq'
+sleep 60
+curl -s https://<your-app>.fly.dev/health | python3 -m json.tool | grep -E 'label|seq'
+```
+
+Every `seq` must be **identical across the two reads**. If any advanced, a
+transaction was still confirming — wait and repeat. Do not continue until two
+consecutive reads agree. This is the step that closes the double-signing
+window, and it is the only one in this document that cannot be undone if
+skipped.
+
+### 4.4 Let the host sign
+
+```sh
+fly secrets unset PERMAFROST_REFUSE_TO_SIGN   # this restarts the machine
+fly logs
+```
+
+Within one interval the logs should show an update landing and `seq` advancing
+by exactly one per feed. From here the laptop must never run
+`oracle-publisher run` again — `scripts/demo.sh` starts it, so stop using that
+script on this machine, or it will quietly recreate the one state this whole
+document exists to prevent.
+
+### 4.5 Point the frontend at the host
+
+```sh
+./scripts/point-at-tunnel.sh https://<your-app>.fly.dev
+```
+
+The script is named for the tunnel but does not care: it checks `/health`,
+checks the CORS preflight, sets `NEXT_PUBLIC_API_BASE`, redeploys, and verifies
+the hostname actually reached the served bundle. After this the Cloudflare
+tunnel is no longer needed.
+
+---
+
+## 5. `publisher-state/`
+
+It holds two things: the write-ahead record of a signature that was signed but
+not yet confirmed, and the attestation history the `/oracle` chart draws.
+
+**Losing it is safe.** `seq` comes from the chain, so a publisher with an empty
+state directory signs at the correct next position — provided §4.3 was done,
+which is exactly what §4.3 is for.
+
+**Losing it costs the chart.** `/feeds/{key}/history` starts empty and refills
+one point per interval. If you want continuity, copy it onto the volume before
+§4.4 and after §4.2 — never while the laptop is still signing, or you will
+copy a half-written record.
+
+---
+
+## 6. What this does and does not fix
+
+Fixed: the laptop is no longer a dependency. All three pages work whether it is
+on, asleep or gone.
+
+Not fixed: the publisher is still a singleton, now a hosted one. If the machine
+dies, prices stop until it comes back — and the correct response is to restart
+*that* machine, never to start a second one. There is no failover design here,
+deliberately: for this threat model an outage is recoverable and a duplicate
+signer is not.
+
+Also unchanged: `POST /rpc` stays unauthenticated and open to any origin, now
+on a host with a public address rather than behind a tunnel. The allowlist and
+the per-minute budget in `docs/threat-model.md` §7 are what bound it, and they
+are worth re-reading before the endpoint is exposed permanently.

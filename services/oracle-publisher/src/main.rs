@@ -146,7 +146,7 @@ fn build_context() -> anyhow::Result<Context> {
         cg: coingecko::Client::from_env()?,
         signer: Signer::from_env()?,
         store: Store::open(&state_dir)?,
-        payer: chain::load_keypair(&keypair_path)?,
+        payer: chain::load_payer(&keypair_path)?,
         program_id,
     })
 }

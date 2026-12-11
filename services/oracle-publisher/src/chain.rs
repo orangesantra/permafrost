@@ -78,11 +78,35 @@ pub fn load_keypair(path: &str) -> Result<Keypair, Error> {
         path: path.to_string(),
         source,
     })?;
-    let bytes: Vec<u8> = serde_json::from_str(&text).map_err(|_| Error::MalformedKeypair {
-        path: path.to_string(),
-    })?;
+    parse_keypair(&text, path)
+}
+
+/// Load the fee payer, preferring `RELAYER_KEYPAIR_JSON` over a file path.
+///
+/// A hosted publisher is handed environment variables, not files, and writing
+/// the secret to disk at boot just to read it back puts it somewhere it did
+/// not need to be. The variable holds the same 64-byte JSON array the file
+/// does.
+///
+/// The file path stays the default so nothing local changes. Neither branch
+/// ever logs the value — the error names the *source*, never its contents.
+pub fn load_payer(path: &str) -> Result<Keypair, Error> {
+    match std::env::var("RELAYER_KEYPAIR_JSON") {
+        Ok(text) if !text.trim().is_empty() => parse_keypair(&text, "RELAYER_KEYPAIR_JSON"),
+        _ => load_keypair(path),
+    }
+}
+
+/// Parse a 64-byte Solana keypair JSON array.
+///
+/// `source` names where the text came from, for the error only.
+fn parse_keypair(text: &str, source: &str) -> Result<Keypair, Error> {
+    let bytes: Vec<u8> =
+        serde_json::from_str(text.trim()).map_err(|_| Error::MalformedKeypair {
+            path: source.to_string(),
+        })?;
     Keypair::try_from(&bytes[..]).map_err(|_| Error::MalformedKeypair {
-        path: path.to_string(),
+        path: source.to_string(),
     })
 }
 
@@ -425,6 +449,41 @@ mod tests {
 
     fn payer() -> Keypair {
         Keypair::new()
+    }
+
+    #[test]
+    fn k1_the_relayer_key_can_come_from_an_env_var_or_a_file() {
+        // A hosted publisher gets secrets as environment variables. Both paths
+        // must produce the same signer, or the fee payer silently differs
+        // between the laptop and the host and every transaction fails for a
+        // reason the error does not name.
+        let original = Keypair::new();
+        let json = serde_json::to_string(&original.to_bytes().to_vec()).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relayer.json");
+        std::fs::write(&path, &json).unwrap();
+
+        let from_file = load_keypair(path.to_str().unwrap()).unwrap();
+        let from_env = parse_keypair(&json, "RELAYER_KEYPAIR_JSON").unwrap();
+        assert_eq!(from_file.pubkey(), original.pubkey());
+        assert_eq!(from_env.pubkey(), original.pubkey());
+    }
+
+    #[test]
+    fn k2_a_malformed_key_names_its_source_and_never_its_contents() {
+        // The error is logged and may reach an operator's terminal or a host's
+        // log stream. Echoing the value there would publish the secret to
+        // wherever those go.
+        let secret = "[1,2,3,\"NOTAKEYBUTSECRET\"]";
+        let err = parse_keypair(secret, "RELAYER_KEYPAIR_JSON").unwrap_err();
+        let shown = err.to_string();
+        assert!(shown.contains("RELAYER_KEYPAIR_JSON"), "{shown}");
+        assert!(!shown.contains("NOTAKEYBUTSECRET"), "leaked: {shown}");
+
+        // Right shape, wrong length: 32 bytes is a public key, not a keypair.
+        let short = serde_json::to_string(&vec![7u8; 32]).unwrap();
+        assert!(parse_keypair(&short, "x").is_err());
     }
 
     #[test]
