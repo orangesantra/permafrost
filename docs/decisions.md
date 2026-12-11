@@ -884,3 +884,61 @@ real account — seq + 1, seq - 1, and the right seq with a changed price — an
 asserted directly, including that a superseded message does not contain the
 words "do not match". Six checks that need no timing luck. `verify:live` went
 from 45 to 51.
+
+---
+
+## D25 — A BigInt literal that only breaks `next build`, and what it cost to find
+
+D24's fix added one line to `app/src/lib/attestation.ts`:
+
+```ts
+const expected = decoded.seq + 1n;
+```
+
+`decoded.seq` is a `bigint` from `getBigUint64`, so this is bigint + bigint. It
+typechecks, it runs correctly under `next dev`, it passes 57 checks in
+`verify:live`, and it renders correctly under both the development and
+production React server renderers when the page is rendered directly.
+
+It also makes `next build` fail:
+
+```
+✓ Compiled successfully
+  Collecting page data ...
+[TypeError: Cannot mix BigInt and other types, use explicit conversions]
+```
+
+No stack, no file, no line. Writing `BigInt(1)` instead of `1n` — the same
+value, the same type — builds clean. Something in the production pipeline tries
+to fold the literal; the vault page's own `chain.vault.seq + 1n` is untouched by
+it, so the trigger is narrower than "BigInt literals".
+
+### Why this took so long to find
+
+Everything that normally localises an error failed:
+
+- The error has no stack. It is not logged through `console.error` in Next's
+  build entry, and patching Next's build worker to print stacks produced
+  nothing, so it is not crossing the worker boundary either.
+- `loadComponents` and `isPageStatic` — the two things "Collecting page data"
+  calls — both succeed when called in-process against the built output.
+- Importing the built server bundle for the route succeeds.
+- Rendering the page component directly with `renderToStaticMarkup` succeeds
+  under `NODE_ENV=development` and `NODE_ENV=production`.
+- `export const dynamic = 'force-dynamic'` does not help, in the page or in a
+  server wrapper around it: the failure is before prerendering.
+
+What did work was bisection, in two stages. First by file, against the last
+commit known to build (`a74f664`, verified by a fresh-clone test): old page +
+new `attestation.ts` fails, new page + old `attestation.ts` passes. Then by
+line, down to the single expression.
+
+The lesson is the one worth keeping: **`next dev`, `tsc`, every test, and a
+direct React render can all pass on code that cannot be built for production.**
+`npm run build` is not a formality after a frontend change, and the fresh-clone
+check that caught the exec-bit bug would have caught this one too, had it been
+re-run after D24 rather than before it.
+
+The `BigInt(1)` carries a comment saying not to simplify it back, because the
+next reader will otherwise do exactly that and get an error with nothing in it
+pointing here.

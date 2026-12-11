@@ -1,0 +1,15 @@
+# What NOT to upload when deploying with the Vercel CLI.
+#
+# This file replaces .gitignore for upload decisions, which cuts both ways:
+#  - public/pq/ is gitignored (built wasm is not kept in git) but MUST ship, or
+#    the deployed /vault and /oracle cannot load the signer at all. Vercel's
+#    build runs `next build` only -- not `npm run wasm`, which needs Rust and
+#    wasm-pack -- so the bundle has to come from here.
+#  - every secret has to be named below, because .gitignore is no longer doing
+#    it. .env.local holds the RPC key.
+.env
+.env.*
+node_modules
+.next
+.vercel
+.wasm-node

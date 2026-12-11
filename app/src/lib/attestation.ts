@@ -185,7 +185,15 @@ export function verifyAttestation(input: VerifyInput): Verification {
     const domainOk = decoded.domain === DOMAIN_PRICE;
     const feedOk = eq(decoded.feed, b58decode(a.feed));
     // After an update at position N the program stores seq = N + 1.
-    const expected = decoded.seq + 1n;
+    //
+    // `BigInt(1)` rather than `1n`, which looks like a pointless detour and is
+    // not: with the literal here, `next build` dies during "Collecting page
+    // data" with `TypeError: Cannot mix BigInt and other types` and no stack,
+    // no file and no line, while this same module runs correctly under `next
+    // dev`, under both React server renderers, and in every test. Something in
+    // the production pipeline tries to fold the literal. Found by bisecting
+    // commits, not by reading the error. Do not "simplify" this back.
+    const expected = decoded.seq + BigInt(1);
     if (!domainOk || !feedOk) {
       chainDetail = [
         !domainOk && `domain is ${decoded.domain || 'empty'}`,

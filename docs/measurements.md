@@ -396,12 +396,12 @@ The two gate crates under `gates/*/rust` are separate again and run from
 
 ### Frontend and devnet suites
 
-Outside `cargo test`, because they need a live RPC and a live API. **171 checks**,
-all green on 2026-12-10:
+Outside `cargo test`, because they need a live RPC and a live API. **177 checks**,
+all green on 2026-12-11:
 
 | Suite | Checks | Proves |
 |---|---|---|
-| `npm run verify:live` | 51 | The oracle page's reads and in-browser verification against devnet, plus the three chain-comparison outcomes forced rather than waited for |
+| `npm run verify:live` | 57 | The oracle page's reads and in-browser verification against devnet, plus the three chain-comparison outcomes and the publisher-identity binding forced rather than waited for |
 | `npm run verify:scan` | 48 | Integer money arithmetic, and the 72-byte token-account slice against `jsonParsed` |
 | `npm run verify:vault` | 72 | Wallet shapes, wire-format byte equality, and every vault instruction by `simulateTransaction` — including each refusal by its specific error code |
 
