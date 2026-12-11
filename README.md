@@ -85,7 +85,7 @@ Permafrost addresses the part of that problem a contract actually can:
 | `update_price` transaction | 1,185 / 1,232 bytes |
 | Signatures per key | 1 (key rotates every update) |
 | ML-DSA-65 Rust ↔ browser | byte-identical; 13/13 interop checks |
-| Browser WOTS signer | 126 KB wasm (58 KB gzipped), **1.87 ms** mean to sign, byte-identical to native |
+| Browser WOTS signer | 126 KB wasm (58 KB gzipped), **1.7-3.2 ms** to sign in Chromium over five runs, byte-identical to native |
 | Live on devnet | 5 feeds signed and updated; 37,818 CU per update |
 
 Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).

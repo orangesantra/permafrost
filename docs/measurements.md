@@ -250,15 +250,16 @@ anchor build && cargo test -p permafrost --test test_feed -- --nocapture
 - [x] `withdraw_pq` and `lockdown` CU — **38,404** and **37,454**, V10
 - [x] End-to-end publish latency (CoinGecko fetch → confirmed) — **2.8–3.6 s**
 - [x] WASM signing time — below, on the node target rather than in a browser
-- [ ] WASM signing time measured inside a real browser
+- [x] WASM signing time measured inside a real browser — **1.7–3.2 ms**, below
 
 ## WASM signing cost (node target, 2026-12-10)
 
 Measured on `app/.wasm-node`, built from the same crate as the browser bundle;
 `./pq-wasm/run.sh` holds every deterministic export byte-identical across
 wasm32 and native, so the work being timed is the same work. A browser adds its
-own JIT and startup, so treat these as a floor, not a substitute for the
-browser number still listed above.
+own JIT and startup, so these were treated as a floor rather than a substitute
+for a browser number. The browser has since been measured, in the section after
+this one, and lands close enough that run-to-run noise covers the difference.
 
 | Operation | Time |
 |---|---|
@@ -290,6 +291,40 @@ and the cap is not a practical risk. The same run re-confirms the primitive
 sizes independently of the Rust tests: signature **849 B**, verifying key
 **41 B**, canonical vault message **186 B**, and
 `digest == keccak256(message)`.
+
+## WASM signing cost (real browser, 2026-12-11)
+
+The same `sign_withdraw_sol_json` the vault page calls, timed in Chromium
+through the same `/pq/` bundle the page loads, by
+`app/scripts/measure-wasm-browser.mjs`. 300 signatures per run, each at a
+distinct key position, none broadcast. One signature from each run is checked
+with `wots_verify`, so the timed calls are known to be real signatures.
+
+The first run measured 3.22 ms and the second 2.16 ms, so one run is not a
+figure. Five:
+
+| Run | mean | p50 | p95 | salt trials, mean |
+|---|---|---|---|---|
+| 1 | 3.22 ms | 2.70 ms | 7.30 ms | 105.7 |
+| 2 | 2.16 ms | 2.10 ms | 3.70 ms | 105.9 |
+| 3 | 2.99 ms | 2.80 ms | 4.80 ms | — |
+| 4 | 2.64 ms | 2.50 ms | 4.40 ms | — |
+| 5 | 1.72 ms | 1.60 ms | 3.00 ms | — |
+
+**1.7–3.2 ms, median run 2.64 ms mean and 2.50 ms p50.** The node target's
+1.87 ms sits inside that range, so on this machine the browser and node cost
+about the same for the same work: the 1.9× spread between runs is larger than
+any browser-versus-node difference, and the machine was running the publisher
+loop and a dev server throughout. Anyone quoting a single run of this —
+including an earlier version of this section — is quoting noise.
+
+What is stable across runs is the salt-trial distribution: mean ~106, p95 329,
+worst observed 717 against the 4,096 cap. That is the number that matters for
+the DKKW25 target-sum search, and it leaves 5.7× headroom.
+
+Measured on HeadlessChrome 153 under WSL2. Signing is not the user-visible cost
+in any case: the transaction it produces takes seconds to confirm, so a few
+milliseconds of signing is invisible next to it.
 
 ## Test status
 
