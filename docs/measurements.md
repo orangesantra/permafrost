@@ -139,6 +139,35 @@ quantum-vulnerable path and leaves the hash-based one working.
 Salt trials were 29 and 71 of the 4,096 allowed — tens of attempts is normal
 for the DKKW25 target-sum construction.
 
+Every transaction above is on devnet and can be read back. Signatures, in order:
+
+| Step | Signature |
+|---|---|
+| `open_vault` | [`4PbGffRf…`](https://explorer.solana.com/tx/4PbGffRfxu7hTY5D3Tu4LX1d52qe3bcp3CLXooD8ANMX41q8cMhGCQMdSJcA4fk2augHEuo3smP7yeg5jNcQQYC5?cluster=devnet) |
+| `deposit` | [`3ggcoKP3…`](https://explorer.solana.com/tx/3ggcoKP3UV8KcsVFSfz55TDK6VVAQ8GpVmrX42hjqupJayBwAgfNbZCuM5zhurYqzYp2oG61VnyqDA5kUqwkgq2A?cluster=devnet) |
+| `withdraw_pq` | [`5btcqrpb…`](https://explorer.solana.com/tx/5btcqrpbPrzX9rM5vFvVtMDqAzurCPmg3F9oAxPH5F3mVTyHevSr2CcT673rzdNpd6pmP5GFtUdJPTph8zccJtdx?cluster=devnet) |
+| `withdraw_ed25519` | [`56Wqvsok…`](https://explorer.solana.com/tx/56WqvsokZhKyVqVEkypcJ9dJ76opSXRBN1L1GBgdFC9GVdNMgQXm8spCRgEyKuD34YVA9nEmQ3r1MjkegQ5e45JU?cluster=devnet) |
+| `lockdown` | [`4LJXLRuC…`](https://explorer.solana.com/tx/4LJXLRuCYkKBYjqJh9gRXXU23sykV3Gdgwbk4kV7BiQo9Phtc47HZbyPTg4qttAUwdC8kKrstVpjTsAoQkqiGBBw?cluster=devnet) |
+| `withdraw_pq` after lockdown | [`42i4BcfC…`](https://explorer.solana.com/tx/42i4BcfCvwE1Zt9KetdApEknvFKzsuVbQFaLqYNFfxqDFKnqhtC2gHhGUWSkHdpwhL11VpxHsTiwMT8vALcTPhn2?cluster=devnet) |
+
+Five vaults exist on devnet in total (`getProgramAccounts` on the program, filtered
+by the `Vault` discriminator `d308e82b02987577`). Their live state independently
+confirms a property otherwise only asserted by the source: **the daily cap applies
+to the hot key alone.** Vault `A3VNMaqsBKwonXeT5sKKmGa3rp7wok6mQbAcA2mkAbYc` has one
+`withdraw_pq` and no hot withdrawal, and reads `spent_usd_e6 = 0`; vault
+`7pVFh383BxHhoXWfzRBLgNdVGfinUiNbCEo8EJzY3ZE7` has one hot withdrawal and no PQ
+withdrawal, and reads `$0.60`.
+
+**Scope of this evidence.** All eighteen vault transactions on devnet carry exactly
+one signature, with the publisher's relayer as fee payer — so the relayer was also
+acting as the vault's Ed25519 hot key. That is the `oracle-publisher vault` path.
+The browser builds the same instruction bytes (gate G3 proves byte-equality) and
+submits through `sendAndConfirm` in `app/src/lib/program.ts`, but `withdraw_ed25519`
+declares `owner: Signer`, so a wallet-signed submission would appear on chain as a
+second signature, or as a single signature with the wallet as fee payer. Neither has
+been observed. **The browser's wallet-signed path is the one link in this project
+not yet proven on devnet.**
+
 ## Transaction wire sizes
 
 Real signed transactions, serialised and measured. Limit is **1,232 bytes**.
