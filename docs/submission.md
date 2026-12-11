@@ -141,3 +141,48 @@ than one that does not.
    wallet involved. Press **Lock down**. Try the wallet again: `VaultLocked`.
    Try the phrase again: works. The breakable path is gone and the vault still
    spends.
+
+## Deployed frontend
+
+Preview on Vercel, built from `app/`:
+
+```
+https://app-gcado06no-shubhams-projects-1cc42832.vercel.app
+```
+
+Build-time configuration, all three required or the build fails loudly in
+`env.ts`:
+
+| Variable | Value used | Why |
+|---|---|---|
+| `NEXT_PUBLIC_PROGRAM_ID` | `D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD` | the devnet program |
+| `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` | the public endpoint on purpose: `NEXT_PUBLIC_*` is compiled into the client bundle, so a keyed RPC URL would be published with it. Verified absent from every served chunk |
+| `NEXT_PUBLIC_API_BASE` | `http://127.0.0.1:8080` | see below |
+
+`app/.vercelignore` is what makes this deployable at all. It replaces
+`.gitignore` for upload decisions, which cuts both ways: `app/public/pq/` is
+gitignored but has to ship, because Vercel runs `next build` and not
+`npm run wasm` (which needs Rust and wasm-pack), and every secret has to be
+named explicitly because `.gitignore` is no longer doing it. Verified after
+deploying: `/pq/pq_wasm_bg.wasm` serves 128,531 bytes, the same as the local
+build, and no chunk mentions a key.
+
+### Two things this deployment does not solve
+
+**`/vault` works for anyone. `/` and `/oracle` do not.** Both read from the
+publisher's HTTP API, and `NEXT_PUBLIC_API_BASE` is a *public* variable, so the
+visitor's own browser makes that call. Pointed at `127.0.0.1:8080` it resolves
+on the machine running the publisher and nowhere else. The vault page reads the
+chain directly through `NEXT_PUBLIC_RPC_URL`, so it is unaffected.
+
+Fixing it means giving the publisher a public HTTPS address and rebuilding with
+`NEXT_PUBLIC_API_BASE` set to it. The publisher cannot go on Vercel: it is a
+long-running process that holds the signing seeds and keeps `publisher-state/`
+on disk, and — the part that matters — **it must be a singleton.** Two instances
+sharing a seed would both sign at the same key position, and two signatures
+under one Winternitz key let anyone forge a third. Whatever hosts it, the local
+loop has to stop first.
+
+**The preview URL is behind Vercel Authentication.** It asks for a Vercel login,
+so a judge cannot open it as it stands. Either turn Deployment Protection off
+for the project or promote to production and make that public.
