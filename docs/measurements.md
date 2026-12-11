@@ -165,8 +165,56 @@ The browser builds the same instruction bytes (gate G3 proves byte-equality) and
 submits through `sendAndConfirm` in `app/src/lib/program.ts`, but `withdraw_ed25519`
 declares `owner: Signer`, so a wallet-signed submission would appear on chain as a
 second signature, or as a single signature with the wallet as fee payer. Neither has
-been observed. **The browser's wallet-signed path is the one link in this project
-not yet proven on devnet.**
+been observed in that set. The section below closes that gap.
+
+### The browser path, proven on devnet (2026-12-11)
+
+Until this run, nothing built in a browser had ever landed: `verify-vault.mts`
+stops at `simulateTransaction`, which commits nothing. A headless Chromium was
+pointed at the real dev server and driven through the real UI. The only
+substitution is the wallet extension, replaced by a stub `window.solana`
+implementing the `Injected` contract in `app/src/lib/wallet.ts` — the three
+members the app actually uses. The private key stays in node; the page asks for
+a signature over `tx.serializeMessage()` through an exposed binding and never
+sees it.
+
+Vault `7nhHhNSs842bgFXairbRUeJnKx6u8uBirsms5KuyopMn`, owner
+`9TKQH9U9RrCdrD9a1HbHS6Yft76rjr4isjF12g96bXXo`:
+
+| Step | Wire | CU | Signature |
+|---|---|---|---|
+| `open_vault` | 358 B | 11,418 | [`2hZK4mGN…`](https://explorer.solana.com/tx/2hZK4mGNaD9M35zuzb6fKN3AP7Wq7TZFZqbTr8pbWNEfkD1fPhKi4sZse9E6XnEwW2Qa97o9EZpbZnB5EfaKJEu6?cluster=devnet) |
+| `deposit` 0.2 SOL | 252 B | 4,456 | [`4ZLc3mU6…`](https://explorer.solana.com/tx/4ZLc3mU6berwi5YEAoM3BcJyW8ur59AR6k5ezso3o4MEXBSQKXCnyNbByizz6Q98XVskqxh9vFXJtkEfAuriC9GQ?cluster=devnet) |
+| `withdraw_ed25519` 0.05 SOL | 253 B | 4,744 | [`ePiqc8tK…`](https://explorer.solana.com/tx/ePiqc8tKYc4UCti3C8cTibpsCawiEGmCkzGGGCUoswUa98KVtXHnNG47PSVnYCbbf7XyeRBEyqKs625J4AvpGiX?cluster=devnet) |
+| `withdraw_pq` 0.02 SOL | 1,158 B | **38,404** | [`2BQMV8on…`](https://explorer.solana.com/tx/2BQMV8on47TnqQ3SrUwwMtGdEPYerUxBDKFRGtWwgNtwqDH7rbvtWhfmwsWhAUe35hESxCGe34kKuQnnmnpA88bB?cluster=devnet) |
+
+All four have the **browser wallet as fee payer and sole signer**, which is the
+shape the CLI cannot produce: `withdraw_ed25519` declares `owner: Signer`, so
+this is the wallet's own signature, not the relayer's. Final vault state reads
+`seq 1`, `mode Hybrid`, `spent $2.87` — the hot withdrawal was charged against
+the cap and the Winternitz key at position 0 was retired exactly once.
+
+`withdraw_pq` measures 1,158 bytes from the browser against 1,190 from the CLI
+and 1,150 in LiteSVM; the spread is the ComputeBudget instruction and blockhash
+encoding, all three inside the 1,232-byte limit. Its 38,404 CU is the same
+figure the WASM signer's own gate reports, so the browser's Winternitz signature
+costs the chain exactly what the native one does.
+
+**What this does not cover.** A real extension's approval dialog and its
+`connect` UX are untested; the stub always agrees. Everything between the click
+and the confirmed signature — message construction in `pq-core` via WASM,
+`prepareOpenVault`/`prepareWithdrawEd25519`, serialisation, `sendAndConfirm`,
+and confirmation polling — is the shipped code.
+
+Re-run verbatim from the committed script, the whole sequence reproduced on a
+second vault — `4s1jm5CT…`, `4GrK8N75…`, `kWG3RZnM…`, `2qJKShnB…`, same four
+instructions, same payer, all confirmed. The figures above are from the first
+run.
+
+The harness is `app/scripts/verify-browser.mjs`. It is deliberately not wired
+into `package.json`: it needs `playwright-core`, `tweetnacl` and `bs58`, which
+are not in the app's dependency graph, and a Chromium with its system
+libraries. The script's header says how to run it.
 
 ## Transaction wire sizes
 
