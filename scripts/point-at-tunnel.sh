@@ -76,4 +76,11 @@ fi
 
 echo
 echo "done. $PUBLIC_ALIAS now talks to $URL"
-echo "Leave the tunnel running — when it stops, / and /oracle go dark again."
+if [[ "$HOST" == *.trycloudflare.com ]]; then
+  echo "This is a quick tunnel: leave it running. When it stops, the hostname"
+  echo "is gone for good and / and /oracle go dark until you re-point them."
+else
+  echo "This is a hosted publisher, so nothing on your laptop needs to stay up."
+  echo "Keep PERMAFROST_PUBLISHER_HOSTED=1 in .env: it is what stops demo.sh"
+  echo "from starting a second signing loop against the same seed."
+fi

@@ -261,6 +261,44 @@ request could bring a second signing loop up. Never run `fly scale count 2`.
 
 ## 4. The cutover
 
+### 4.0 This was done on 2026-12-12 — what it actually looked like
+
+Live host: `https://p01--permafrost--ms2nzmqvrltd.code.run` (Northflank free,
+`orangesantra's team` / project `default`, 1 replica, 2 GB volume at `/data`).
+
+The laptop loop had already died at 20:41 UTC on 2026-12-11 — a WSL restart —
+so there was never a window with two live loops. The checks below still ran,
+because "no loop is running" and "no signature is in flight" are different
+claims and only the second one makes it safe to sign:
+
+| check | result |
+|---|---|
+| `publisher-state/pending/` on the laptop | **empty** — nothing signed-but-unconfirmed |
+| on-chain `seq` vs last line of each history file | last signed **+ 1**, all five feeds |
+| `/feeds` `publisher_id` on the host | `6f9ae002e5bd3312…`, matching the chain |
+| `/data` writable by uid 10001 | yes — `drwxrwsr-x root publisher`, setgid |
+
+The empty `pending/` is the one that mattered. The hosted publisher started
+with an empty volume, and `classify(None, seq)` returns `Fresh` — so had a
+signed-but-unconfirmed payload existed on the laptop, the host would have
+fetched a new price and signed a **second** payload at that same position.
+
+First hosted publish landed at exactly the predicted free positions — sol 1184,
+btc 1188, spcx 1179, act 1181, stonk 1183 — which is also the only proof that
+`ORACLE_WOTS_SEED_HEX` survived being re-pasted into another host. A mangled
+seed derives a key that does not hash to the on-chain `next_key_hash`, so the
+transaction is rejected and **no key position is consumed**; the failure mode
+is a stuck retry loop, not a burned key.
+
+Two gotchas worth keeping:
+
+- `PERMAFROST_REFUSE_TO_SIGN` is tested with `-n`, so setting it to `0` still
+  refuses to sign. It has to be **deleted**, not falsified.
+- A mounted volume shadows the image's `mkdir /data && chown publisher`, so the
+  build-time ownership does not apply. Northflank happened to mount it setgid
+  `publisher`; another host may not. Check before letting anything sign.
+
+
 ### 4.1 Smoke-test the host while the laptop still signs
 
 Deploy with signing disabled, so there is no window where both are live:
