@@ -162,7 +162,7 @@ Build-time configuration, all three required or the build fails loudly in
 |---|---|---|
 | `NEXT_PUBLIC_PROGRAM_ID` | `D1vxyeXUXu8fiLnExmCbeWAyzoDF3HXpS4bGYsEMdqsD` | the devnet program |
 | `NEXT_PUBLIC_RPC_URL` | `https://api.devnet.solana.com` | the public endpoint on purpose: `NEXT_PUBLIC_*` is compiled into the client bundle, so a keyed RPC URL would be published with it. Verified absent from every served chunk |
-| `NEXT_PUBLIC_API_BASE` | a Cloudflare quick-tunnel HTTPS URL | the publisher runs on a laptop, not in the cloud; see below |
+| `NEXT_PUBLIC_API_BASE` | `https://p01--permafrost--ms2nzmqvrltd.code.run` | the hosted publisher; see below |
 
 `app/.vercelignore` is what makes this deployable at all. It replaces
 `.gitignore` for upload decisions, which cuts both ways: `app/public/pq/` is
@@ -174,25 +174,41 @@ build, and no chunk mentions a key.
 
 ### Two things to know about this deployment
 
-**The publisher is not hosted; it is tunnelled.** `/` and `/oracle` read the
+**The publisher is hosted, not tunnelled.** `/` and `/oracle` read the
 publisher's HTTP API, and `NEXT_PUBLIC_API_BASE` is a *public* variable, so the
-visitor's own browser makes that call. Pointed at `127.0.0.1:8080` it resolved
-on the publisher's machine and nowhere else. Production is now built against a
-Cloudflare quick tunnel (`cloudflared tunnel --url http://127.0.0.1:8080`)
-instead, which makes those two pages work for anyone — *while the tunnel and the
-laptop are up.* A quick tunnel gets a fresh hostname every restart, so each
-restart needs `vercel env add NEXT_PUBLIC_API_BASE production --force` and a
-redeploy: the value is compiled into the client bundle, so changing it is a
-rebuild, not a restart. `/vault` reads the chain directly through
-`NEXT_PUBLIC_RPC_URL` and is unaffected either way.
+visitor's own browser makes that call — it has to resolve from the visitor's
+machine, not mine. It ran behind a Cloudflare quick tunnel until 2026-12-12,
+which worked but gets a fresh hostname on every restart, and twice lost one to a
+WSL restart. It now runs on Northflank: one replica, a 2 GB persistent volume at
+`/data`, no sleep. One replica is not a cost decision — two signing loops on one
+seed would both sign at the on-chain `seq`, and two signatures from one
+Winternitz key let anyone forge a third. Attaching a volume makes the platform
+enforce that rather than leaving it to me. `/vault` reads the chain directly
+through `NEXT_PUBLIC_RPC_URL` and is unaffected either way.
+
+The cutover is written up in `docs/hosting.md` §4.0, including the check that
+made it safe: the laptop's `publisher-state/pending/` had to be *empty*. A dead
+loop and an empty `pending/` are different claims — the host started on an empty
+volume, and `classify(None, seq)` returns `Fresh`, so a signed-but-unconfirmed
+payload would have been re-signed at the same key position by the new host.
+
+**`/oracle` survives the publisher being unreachable.** Rather than showing an
+error, it falls back to reading the five feed accounts straight off devnet, so
+price, `seq`, publish age and next signing key all still render. Proved by
+stopping the API outright (health `000`) and watching all five feeds render live
+devnet prices, with `seq` advancing mid-test. `npm run verify:offline` asserts
+every fallback address decodes to a feed carrying this publisher's id.
 
 Verified from the production origin on 2026-12-12, before pointing the build at
-it: all five endpoints the frontend calls (`/health`, `/feeds`,
-`/feeds/{key}/latest`, `/feeds/{key}/history`, `/scan`) answer 200 through the
-tunnel, and the CORS preflight returns `access-control-allow-origin: *` with
-`access-control-allow-methods: GET,HEAD` — which is what a browser actually
-enforces, and all the app issues. After the redeploy, the tunnel hostname is
-present in the served chunks and `127.0.0.1` is absent from all nine.
+the hosted publisher: every endpoint the frontend calls (`/health`, `/feeds`,
+`/feeds/{key}/latest`, `/feeds/{key}/history`, `/scan`, `POST /rpc`) answers
+200, and the CORS preflight returns `access-control-allow-origin: *` with
+`access-control-allow-methods: GET,HEAD,POST` and
+`access-control-allow-headers: content-type` — the preflight is what a browser
+actually enforces, and POST plus `content-type` both have to be allowed or
+`/rpc` is blocked before it leaves the browser. After the redeploy, the
+`code.run` hostname is present in a served chunk, and no chunk mentions
+`127.0.0.1` or any `trycloudflare.com` hostname.
 
 **The scanner reads mainnet through the publisher, not directly.** `/` scans a
 wallet for quantum-exposed holdings, which means reading mainnet balances —

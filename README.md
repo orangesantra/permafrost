@@ -14,12 +14,18 @@ USD-capped hot path.
 
 ## Live
 
-<https://app-sigma-two-34.vercel.app> — the vault page works for anyone,
-always: it reads devnet directly. The scanner and oracle pages read the
-publisher's API, which runs on the demo machine behind a Cloudflare quick
-tunnel, so those two are live only while that tunnel is up. Restarting the
-tunnel changes its hostname and needs a rebuild, because the URL is compiled
-into the client bundle. See `docs/submission.md`.
+<https://app-sigma-two-34.vercel.app> — all three pages work for anyone, at
+any time. Nothing depends on a machine of mine being awake.
+
+The vault page reads devnet directly. The oracle and scanner pages read the
+publisher's API, which runs as a hosted service with a persistent volume and
+exactly one replica — one replica because two signing loops on one seed would
+both sign at the on-chain `seq`, and two signatures from one Winternitz key let
+anyone forge a third. See `docs/hosting.md`.
+
+The oracle page also degrades rather than breaking: if the publisher is
+unreachable it falls back to reading the feed accounts straight off devnet, so
+prices and key positions still render. See `docs/submission.md`.
 
 ## Three minutes
 
