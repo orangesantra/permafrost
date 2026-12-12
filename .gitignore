@@ -42,3 +42,6 @@ app/.wasm-node/
 # scripts/demo.sh writes one log per service here.
 .demo-logs/
 deploy/vm/publisher.env
+
+# Generated demo-video assets; the script and captions live in docs/
+video-assets/
