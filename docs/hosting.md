@@ -60,6 +60,41 @@ holds the seed can sign prices for these feeds forever.
 
 ---
 
+## 2a. Northflank — the recommended host
+
+The least painful of the options, and the one this project ended up using.
+Free Sandbox is always-on (it does not sleep), runs Docker, gives a persistent
+volume, terminates TLS for you, and connects to a private GitHub repo over
+OAuth.
+
+Compared with a VM it removes every piece of yak-shaving in §2d: no VCN, no
+subnets, no public-IP toggle, no SSH keys, no security lists, no DuckDNS, no
+Let's Encrypt, no Caddy, and no 4 GB swapfile to survive a 1 GB build. Only
+`deploy/Dockerfile` and `deploy/entrypoint.sh` are used; `deploy/vm/*` is not.
+
+1. **Create Service → Build from Git repository** → the `permafrost` repo.
+2. Build type **Dockerfile**, path `deploy/Dockerfile`, **build context `/`** —
+   the repo root, not `deploy/`. pq-core is a path dependency and the root
+   `Cargo.toml` is needed to resolve its inherited `edition.workspace`.
+3. **Port 8080**, public HTTPS. (`entrypoint.sh` also honours an injected
+   `PORT` if the platform sets one.)
+4. **Instances: 1.** Never raise it. Two instances share one seed and both sign
+   at the on-chain `seq`; two signatures from one Winternitz key let anyone
+   forge a third.
+5. **Volume mounted at `/data`.** Not optional — it holds the write-ahead
+   record, and §5 explains what losing it between a broadcast and its
+   confirmation costs.
+6. Environment from §2, plus `PERMAFROST_REFUSE_TO_SIGN=1` for the first
+   deploy.
+
+Then §4 for the cutover, and §4.5 to point the frontend at the URL Northflank
+gives you.
+
+**Watch the volume size.** History grows about 32 MB/day (§5a). A 2 GB volume
+is roughly two months; 0.5 GB is about two weeks. Neither is a problem for a
+demo, but a full volume means failed writes, and the write-ahead record is a
+write.
+
 ## 2b. Render
 
 Render needs a **Starter** instance, not Free. Free has no persistent disk and
