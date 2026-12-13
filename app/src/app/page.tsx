@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Footer } from '@/components/Footer';
+import { Headline, IceCore, Snowfield } from '@/components/Atmosphere';
 import { Nav } from '@/components/Nav';
 import { api, type ScanAsset } from '@/lib/api';
 import {
@@ -67,8 +68,8 @@ function Chip({
   title?: string;
 }) {
   const colour = {
-    ok: { bg: 'rgba(125,240,255,0.1)', fg: 'var(--cyan-soft)' },
-    warn: { bg: 'rgba(255,138,92,0.14)', fg: 'var(--warn-soft)' },
+    ok: { bg: 'rgba(11,228,228,0.1)', fg: 'var(--cyan-soft)' },
+    warn: { bg: 'rgba(255,107,74,0.14)', fg: 'var(--warn-soft)' },
     mute: { bg: 'rgba(159,182,204,0.1)', fg: 'var(--muted)' },
   }[tone];
   return (
@@ -77,7 +78,7 @@ function Chip({
       style={{
         display: 'inline-block',
         padding: '3px 9px',
-        borderRadius: 999,
+        borderRadius: 0,
         background: colour.bg,
         color: colour.fg,
         fontSize: 12,
@@ -94,43 +95,34 @@ function Step({
   n,
   title,
   children,
+  divided,
 }: {
   n: number;
   title: string;
   children: React.ReactNode;
+  divided?: boolean;
 }) {
   return (
     <li
       style={{
         display: 'flex',
-        gap: 14,
-        alignItems: 'flex-start',
+        flexDirection: 'column',
+        gap: 10,
+        padding: 28,
         listStyle: 'none',
+        borderLeft: divided ? '1px solid var(--line)' : undefined,
       }}
     >
-      <span
-        className="display"
-        style={{
-          flex: 'none',
-          width: 34,
-          height: 34,
-          borderRadius: 10,
-          display: 'grid',
-          placeItems: 'center',
-          background: 'rgba(125,240,255,0.12)',
-          border: '1px solid var(--line)',
-          color: 'var(--cyan)',
-          fontSize: 15,
-        }}
-      >
-        {n}
+      <span style={{ fontSize: 13, color: 'var(--cyan)' }}>
+        {String(n).padStart(2, '0')}
       </span>
-      <div>
-        <b style={{ fontWeight: 600 }}>{title}</b>
-        <p style={{ margin: '2px 0 0', color: 'var(--muted)', fontSize: 15 }}>
-          {children}
-        </p>
-      </div>
+      <b
+        className="display"
+        style={{ fontSize: 26, fontWeight: 500, letterSpacing: '-1px' }}
+      >
+        {title}
+      </b>
+      <span style={{ fontSize: 14, color: 'var(--ink-2)' }}>{children}</span>
     </li>
   );
 }
@@ -276,103 +268,106 @@ export default function ScannerPage() {
   const total = totalMicros(rows);
   const priced = pricedCount(rows);
   const solAmount = scan ? formatSol(scan.lamports) : '0';
+
+  // Holdings only the /onchain endpoints can price: the long tail, and the
+  // reason this scanner exists rather than reusing a listed-market feed.
+  const longTail = rows.filter((r) => r.pricedBy === 'coingecko_onchain').length;
+
+  // The five largest priced holdings, as flex ratios for the value bar. Shares
+  // come from micro-dollars, so nothing is rounded through a float on the way.
+  const split = useMemo(() => {
+    const valued = rows
+      .filter((r) => r.micros !== undefined && r.micros > 0n)
+      .sort((a, b) => (b.micros! > a.micros! ? 1 : b.micros! < a.micros! ? -1 : 0))
+      .slice(0, 5);
+    const sum = valued.reduce((at, r) => at + r.micros!, 0n);
+    if (sum === 0n) return [];
+    const tint = [0.32, 0.22, 0.15, 0.1, 0.06];
+    return valued.map((r, i) => ({
+      key: r.key,
+      symbol: r.symbol,
+      value: formatUsd(r.micros!),
+      pct: Number((r.micros! * 1000n) / sum) / 10,
+      tint: tint[i] ?? 0.06,
+    }));
+  }, [rows]);
   const remaining = scan ? scan.holdings.length - scan.attempted : 0;
 
   return (
     <>
       <Nav current="/" />
-      <section
-        className="wrap"
+      <Snowfield
+        count={110}
+        fallTo={940}
         style={{
-          paddingTop: 28,
-          paddingBottom: 48,
+          minHeight: 840,
+          padding: '64px 24px 110px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 28,
+          alignItems: 'center',
         }}
       >
-        <header
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-            maxWidth: 820,
-          }}
-        >
-          <h1
-            className="display"
-            style={{
-              margin: 0,
-              fontSize: 'clamp(30px, 5vw, 46px)',
-              lineHeight: 1.08,
-              textWrap: 'balance',
-            }}
-          >
-            Your Solana address is a public key. Quantum computers will read it.
-          </h1>
-          <p style={{ margin: 0, fontSize: 18, color: 'var(--muted)' }}>
-            On Solana an address <em>is</em> an Ed25519 public key — the exact
-            thing Shor&rsquo;s algorithm breaks. Everything below sits behind one.
-            Prices for the long tail come from CoinGecko through this
-            project&rsquo;s own quantum-safe oracle.
-          </p>
-        </header>
+        <IceCore />
+        <div style={{ marginTop: -54 }}>
+          <Headline
+            lead="Your Solana Address"
+            plain="is now"
+            accent="quantum safe"
+          />
+        </div>
 
         <form
-          className="card"
           onSubmit={(event) => {
             event.preventDefault();
             void run(input.trim());
           }}
           style={{
-            padding: 20,
+            position: 'relative',
+            zIndex: 1,
+            marginTop: 92,
+            width: 690,
+            maxWidth: '100%',
             display: 'flex',
             flexDirection: 'column',
-            gap: 14,
+            gap: 12,
           }}
         >
-          <label
-            htmlFor="address"
-            style={{ fontSize: 14, color: 'var(--muted)' }}
-          >
-            A Solana mainnet address
+          <label htmlFor="address" style={{ paddingLeft: 16, fontSize: 16 }}>
+            Wallet Address
           </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px 19px' }}>
             <input
               id="address"
               className="mono"
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Paste an address, or connect a wallet"
+              placeholder="paste your wallet address"
               spellCheck={false}
               autoComplete="off"
               style={{
                 flex: '1 1 360px',
                 minWidth: 0,
-                minHeight: 48,
+                height: 48,
                 padding: '0 16px',
-                borderRadius: 14,
-                border: '1px solid var(--line)',
-                background: 'rgba(6,11,22,0.7)',
+                border: '1px solid var(--cyan)',
+                background: 'rgba(12,14,21,0.6)',
                 fontSize: 15,
               }}
             />
             <button
               type="submit"
+              className="btn"
               disabled={busy || input.trim().length === 0}
               style={{
-                minHeight: 48,
-                padding: '0 24px',
-                borderRadius: 14,
-                border: 'none',
-                background: 'var(--cyan)',
-                color: 'var(--ink-on-cyan)',
-                fontWeight: 700,
+                flex: '0 0 152px',
+                height: 48,
+                fontSize: 16,
+                fontWeight: 500,
                 cursor: busy ? 'progress' : 'pointer',
                 opacity: busy || input.trim().length === 0 ? 0.55 : 1,
               }}
             >
-              {busy ? 'Scanning…' : 'Scan'}
+              {busy ? 'scanning\u2026' : 'scan wallet'}
             </button>
           </div>
           <div
@@ -397,14 +392,13 @@ export default function ScannerPage() {
                 style={{
                   minHeight: 44,
                   padding: '0 16px',
-                  borderRadius: 12,
                   background: 'transparent',
-                  border: '1px solid var(--line-strong)',
+                  border: '1px solid var(--cyan)',
                   color: 'var(--cyan)',
                   cursor: 'pointer',
                 }}
               >
-                Use my wallet
+                use my wallet
               </button>
             ) : null}
             <button
@@ -416,27 +410,38 @@ export default function ScannerPage() {
               style={{
                 minHeight: 44,
                 padding: '0 16px',
-                borderRadius: 12,
                 background: 'transparent',
                 border: '1px solid var(--line)',
                 color: 'var(--muted)',
                 cursor: 'pointer',
               }}
             >
-              Try an example wallet
+              try an example wallet
             </button>
-            <span style={{ fontSize: 13, color: 'var(--dim)' }}>
+            <span style={{ fontSize: 13, color: 'var(--muted)' }}>
               Read-only. Nothing is signed, and no key leaves your browser.
             </span>
           </div>
         </form>
+      </Snowfield>
+
+      <section
+        className="wrap"
+        style={{
+          paddingTop: 8,
+          paddingBottom: 48,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 28,
+        }}
+      >
 
         {error ? (
           <div
             className="card"
             style={{
               padding: 18,
-              borderColor: 'rgba(255,138,92,0.4)',
+              borderColor: 'rgba(255,107,74,0.4)',
               color: 'var(--warn-soft)',
             }}
             role="alert"
@@ -449,72 +454,176 @@ export default function ScannerPage() {
           {scan ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
               <div
-                className="card"
                 style={{
-                  padding: 24,
                   display: 'flex',
                   flexWrap: 'wrap',
-                  gap: 24,
-                  alignItems: 'flex-end',
                   justifyContent: 'space-between',
+                  alignItems: 'flex-end',
+                  gap: '12px 24px',
+                  paddingBottom: 20,
+                  borderBottom: '1px solid var(--line)',
                   animation: 'settle 0.4s ease-out',
                 }}
               >
-                <div>
-                  <span style={{ fontSize: 13, color: 'var(--dim)' }}>
-                    Exposed to one Ed25519 key
-                  </span>
-                  <div
-                    className="display tabnum"
-                    style={{
-                      fontSize: 'clamp(32px, 6vw, 48px)',
-                      lineHeight: 1.1,
-                      color: total > 0n ? 'var(--warn)' : 'var(--ink)',
-                    }}
-                  >
-                    {formatUsd(total)}
-                  </div>
-                  <span style={{ fontSize: 14, color: 'var(--muted)' }}>
-                    {priced} of {rows.length} holdings priced ·{' '}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                    scan result for{' '}
                     <a
                       href={explorerAddress(scan.address)}
                       target="_blank"
                       rel="noreferrer"
                       className="mono"
                     >
-                      {short(scan.address, 6, 6)}
+                      {short(scan.address, 4, 4)}
                     </a>
+                  </span>
+                  <h2
+                    className="display"
+                    style={{
+                      margin: 0,
+                      fontSize: 'clamp(28px, 4vw, 40px)',
+                      lineHeight: 1.15,
+                      letterSpacing: '-1.5px',
+                      color: 'var(--ink-2)',
+                    }}
+                  >
+                    {rows.length} token{rows.length === 1 ? '' : 's'} found.{' '}
+                    <span style={{ color: 'var(--ink)' }}>
+                      {total > 0n
+                        ? 'Every one is exposed.'
+                        : 'Nothing has a price yet.'}
+                    </span>
+                  </h2>
+                </div>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  {scan.upstreamCalls} upstream request
+                  {scan.upstreamCalls === 1 ? '' : 's'} spent
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                  gap: 16,
+                }}
+              >
+                <div
+                  className="brk"
+                  style={{
+                    padding: '26px 28px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    border: '1px solid rgba(255,107,74,0.28)',
+                  }}
+                >
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                    exposed to quantum attack
+                  </span>
+                  <span
+                    className="display tabnum"
+                    style={{
+                      fontSize: 48,
+                      lineHeight: 1.1,
+                      letterSpacing: '-2px',
+                      color: 'var(--warn)',
+                    }}
+                  >
+                    {formatUsd(total)}
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    secured only by your Ed25519 key
                   </span>
                 </div>
                 <div
                   style={{
+                    padding: '26px 28px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 8,
-                    alignItems: 'flex-start',
+                    gap: 6,
+                    border: '1px solid var(--line)',
                   }}
                 >
-                  <Link
-                    href={`/vault?prefill=${encodeURIComponent(solAmount)}`}
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                    priced by CoinGecko
+                  </span>
+                  <span
+                    className="display tabnum"
+                    style={{ fontSize: 48, lineHeight: 1.1, letterSpacing: '-2px' }}
+                  >
+                    {priced} of {rows.length}
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    holdings with a live price
+                  </span>
+                </div>
+                <div
+                  style={{
+                    padding: '26px 28px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    border: '1px solid var(--line)',
+                  }}
+                >
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                    long tail
+                  </span>
+                  <span
+                    className="display tabnum"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      minHeight: 48,
-                      padding: '0 24px',
-                      borderRadius: 14,
-                      background: 'var(--cyan)',
-                      color: 'var(--ink-on-cyan)',
-                      textDecoration: 'none',
-                      fontWeight: 700,
+                      fontSize: 48,
+                      lineHeight: 1.1,
+                      letterSpacing: '-2px',
+                      color: 'var(--cyan)',
                     }}
                   >
-                    Move {solAmount} SOL behind a PQ vault
-                  </Link>
-                  <span style={{ fontSize: 13, color: 'var(--dim)' }}>
-                    The vault holds SOL. Tokens stay where they are for now.
+                    {longTail}
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    priced only by the on-chain API
                   </span>
                 </div>
               </div>
+
+              {split.length > 0 ? (
+                <div
+                  role="img"
+                  aria-label={`Value split: ${split
+                    .map((s) => `${s.symbol} ${s.pct.toFixed(0)} percent`)
+                    .join(', ')}`}
+                  style={{
+                    display: 'flex',
+                    height: 52,
+                    border: '1px solid rgba(11,228,228,0.3)',
+                    fontSize: 13,
+                  }}
+                >
+                  {split.map((slice, at) => (
+                    <div
+                      key={slice.key}
+                      style={{
+                        flex: `${slice.pct} 1 0`,
+                        background: `rgba(11,228,228,${slice.tint})`,
+                        borderLeft: at > 0 ? '1px solid var(--bg)' : undefined,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '0 12px',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {slice.symbol}
+                      <span style={{ color: 'var(--cyan-soft)' }}>
+                        {slice.value}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
 
               <div className="card" style={{ overflowX: 'auto' }}>
                 <table
@@ -654,7 +763,7 @@ export default function ScannerPage() {
                     style={{
                       minHeight: 44,
                       padding: '0 18px',
-                      borderRadius: 12,
+                      borderRadius: 0,
                       background: 'transparent',
                       border: '1px solid var(--line-strong)',
                       color: 'var(--cyan)',
@@ -689,47 +798,129 @@ export default function ScannerPage() {
           ) : null}
         </div>
 
-        <div
-          className="card"
-          style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}
+        <ol
+          style={{
+            listStyle: 'none',
+            margin: 0,
+            padding: 0,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            border: '1px solid var(--line)',
+          }}
         >
-          <h2 className="display" style={{ margin: 0, fontSize: 22 }}>
-            What Permafrost does about it
-          </h2>
-          <ol
+          <Step n={1} title="Shor’s algorithm recovers the private key">
+            Ed25519 security rests on the discrete logarithm problem. A
+            large-enough quantum computer solves it, and on Solana the public
+            key it needs is the address itself — already published by every
+            transaction you have ever sent.
+          </Step>
+          <Step
+            n={2}
+            title="A vault whose spending authority is hash-based"
+            divided
+          >
+            Permafrost vaults accept Winternitz one-time signatures, verified on
+            chain in 38,404 compute units. Hash-based
+            signatures have no discrete logarithm to solve. The Ed25519 key
+            stays usable for small daily amounts, capped in USD by the oracle.
+          </Step>
+          <Step
+            n={3}
+            title="Priced by an oracle that signs what it publishes"
+            divided
+          >
+            The USD cap needs a price, and a price is only as good as its
+            signature. Each update carries a Winternitz signature checked by the
+            program and an ML-DSA-65 attestation anyone can verify
+            independently.
+          </Step>
+        </ol>
+      </section>
+
+      <section
+        style={{
+          borderTop: '1px solid var(--line)',
+          borderBottom: '1px solid var(--line)',
+        }}
+      >
+        <div
+          className="wrap"
+          style={{
+            padding: '72px 24px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 24,
+            textAlign: 'center',
+          }}
+        >
+          <h2
+            className="display"
             style={{
               margin: 0,
-              padding: 0,
+              maxWidth: 820,
+              fontSize: 'clamp(32px, 4.4vw, 48px)',
+              lineHeight: 1.15,
+              letterSpacing: '-2px',
+              color: 'var(--ink-2)',
+              textWrap: 'balance',
+            }}
+          >
+            {scan ? `Move ${solAmount} SOL ` : 'Move your SOL '}
+            <span style={{ color: 'var(--ink)' }}>
+              somewhere a quantum computer can&rsquo;t reach
+            </span>
+          </h2>
+          <p
+            style={{
+              margin: 0,
+              maxWidth: 560,
+              fontSize: 14,
+              color: 'var(--muted)',
+            }}
+          >
+            Your wallet keeps working up to a daily dollar limit, priced by the
+            quantum-safe oracle. The 24-word recovery phrase controls everything
+            else. The vault holds SOL; tokens stay where they are for now.
+          </p>
+          <div
+            style={{
               display: 'flex',
-              flexDirection: 'column',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
               gap: 16,
             }}
           >
-            <Step n={1} title="Shor’s algorithm recovers the private key">
-              Ed25519 security rests on the discrete logarithm problem. A
-              large-enough quantum computer solves it, and on Solana the public
-              key it needs is the address itself — already published by every
-              transaction you have ever sent.
-            </Step>
-            <Step n={2} title="A vault whose spending authority is hash-based">
-              Permafrost vaults accept Winternitz one-time signatures, verified
-              on chain in 37,818 compute units. Hash-based signatures have no
-              discrete logarithm to solve. The Ed25519 key stays usable for small
-              daily amounts, capped in USD by the oracle below.
-            </Step>
-            <Step n={3} title="Priced by an oracle that signs what it publishes">
-              The USD cap needs a price, and a price is only as good as its
-              signature. Each update carries a Winternitz signature checked by
-              the program and an ML-DSA-65 attestation anyone can verify
-              independently.
-            </Step>
-          </ol>
-          <Link
-            href="/oracle"
-            style={{ alignSelf: 'flex-start', fontWeight: 600 }}
-          >
-            See a signed price verified in the browser →
-          </Link>
+            <Link
+              href={`/vault?prefill=${encodeURIComponent(solAmount)}`}
+              className="btn"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                height: 48,
+                padding: '0 26px',
+                textDecoration: 'none',
+                fontSize: 16,
+              }}
+            >
+              migrate to vault
+            </Link>
+            <Link
+              href="/oracle"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                height: 48,
+                padding: '0 26px',
+                border: '1px solid var(--cyan)',
+                color: 'var(--cyan)',
+                textDecoration: 'none',
+                fontSize: 16,
+              }}
+            >
+              see the oracle
+            </Link>
+          </div>
         </div>
       </section>
       <Footer left="Balances from mainnet, prices from the CoinGecko API, oracle and vault on devnet" />

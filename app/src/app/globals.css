@@ -1,19 +1,24 @@
-/* Palette and motion from the design canvas, as design tokens so a page never
-   hardcodes a hex twice. */
+/* Palette, type and motion from the design canvas, as design tokens so a page
+   never hardcodes a hex twice. Canvas: "Permafrost UI/UX", 2026-12-13 revision
+   — near-black ground, one cyan, square corners with bracket corner marks,
+   monospace body with a geometric display face. */
 :root {
-  --bg: #060b16;
-  --panel: rgba(14, 26, 44, 0.55);
-  --panel-solid: #081221;
-  --line: rgba(125, 240, 255, 0.12);
-  --line-strong: rgba(125, 240, 255, 0.4);
-  --ink: #eaf6ff;
-  --muted: #9fb6cc;
-  --dim: #7f97ad;
-  --cyan: #7df0ff;
-  --cyan-soft: #bdf7ff;
-  --warn: #ff8a5c;
-  --warn-soft: #ffb08f;
-  --ink-on-cyan: #04141c;
+  --bg: #0c0e15;
+  --bg-deep: #07080d;
+  --panel: transparent;
+  --panel-solid: #0c0e15;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(11, 228, 228, 0.4);
+  --ink: #ffffff;
+  --ink-2: #bfbfbf;
+  --muted: #898989;
+  --dim: #6e7078;
+  --cyan: #0be4e4;
+  --cyan-soft: #7ff3f3;
+  --warn: #ff6b4a;
+  --warn-soft: #ff8a70;
+  --ink-on-cyan: #0c0e15;
+  --ink-on-warn: #1a0802;
 }
 
 * {
@@ -24,8 +29,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font-size: 16px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -37,16 +42,82 @@ a:hover {
 }
 a:focus-visible,
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 3px;
 }
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
 
-/* Every interactive target is at least 44px, so the demo works on a phone. */
+/* Every interactive target is at least 44px, so the demo works on a phone.
+   Nothing in this design is rounded: square is the shape language, and the
+   bracket classes below are what marks a corner instead. */
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
+  border-radius: 0;
+}
+
+/* Bracket corner marks. Eight background gradients draw an L at each corner,
+   so a box reads as framed without a full border. `--c` is the mark, `--o` its
+   inset, `--s` its arm length, `--w` its thickness, `--bg` an optional fill. */
+.brk,
+.brc,
+.btn,
+.dng {
+  --l: linear-gradient(var(--c), var(--c));
+  background:
+    var(--l) var(--o) var(--o) / var(--s) var(--w),
+    var(--l) var(--o) var(--o) / var(--w) var(--s),
+    var(--l) calc(100% - var(--o)) var(--o) / var(--s) var(--w),
+    var(--l) calc(100% - var(--o)) var(--o) / var(--w) var(--s),
+    var(--l) var(--o) calc(100% - var(--o)) / var(--s) var(--w),
+    var(--l) var(--o) calc(100% - var(--o)) / var(--w) var(--s),
+    var(--l) calc(100% - var(--o)) calc(100% - var(--o)) / var(--s) var(--w),
+    var(--l) calc(100% - var(--o)) calc(100% - var(--o)) / var(--w) var(--s),
+    var(--bg, transparent);
+  background-repeat: no-repeat;
+}
+/* Neutral frame, for a headline or a passive panel. */
+.brk {
+  --c: #8c929c;
+  --o: 0px;
+  --s: 10px;
+  --w: 1.5px;
+}
+/* Cyan frame, for the selected thing. */
+.brc {
+  --c: var(--cyan);
+  --o: 0px;
+  --s: 12px;
+  --w: 2px;
+}
+/* Filled cyan action, corners notched out of the fill. */
+.btn {
+  --c: rgba(12, 14, 21, 0.7);
+  --o: 5px;
+  --s: 8px;
+  --w: 1.5px;
+  --bg: var(--cyan);
+  color: var(--ink-on-cyan);
+  border: 0;
+}
+/* The same, for the one-way action. */
+.dng {
+  --c: rgba(26, 8, 2, 0.6);
+  --o: 5px;
+  --s: 8px;
+  --w: 1.5px;
+  --bg: var(--warn);
+  color: var(--ink-on-warn);
+  border: 0;
 }
 
 @keyframes breathe {
@@ -105,6 +176,77 @@ input {
   }
 }
 
+/* Hero atmosphere: snow falling past a drifting aurora, and the frost that
+   closes over a vault at lockdown. */
+@keyframes fall {
+  from {
+    transform: translate3d(0, -30px, 0);
+  }
+  to {
+    transform: translate3d(48px, var(--fall-to, 940px), 0);
+  }
+}
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(10%, 4%);
+  }
+}
+@keyframes drift2 {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(-19deg);
+  }
+  50% {
+    transform: translate(-12%, 5%) rotate(-14deg);
+  }
+}
+@keyframes shimmer {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(-4px);
+  }
+  50% {
+    transform: translateY(4px);
+  }
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes fill {
+  from {
+    width: 0;
+  }
+}
+@keyframes frost {
+  0% {
+    opacity: 0;
+    clip-path: circle(0% at 0% 0%);
+  }
+  100% {
+    opacity: 1;
+    clip-path: circle(150% at 0% 0%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -115,23 +257,23 @@ input {
 }
 
 .mono {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: var(--font-mono), ui-monospace, monospace;
 }
 .display {
-  font-family: var(--font-unbounded), system-ui, sans-serif;
-  font-weight: 600;
-  letter-spacing: -0.5px;
+  font-family: var(--font-display), system-ui, sans-serif;
+  font-weight: 500;
+  letter-spacing: -1px;
 }
 .wrap {
-  max-width: 1240px;
+  max-width: 1200px;
   margin: 0 auto;
   padding-left: 24px;
   padding-right: 24px;
 }
+/* A card is a hairline, not a filled panel: the ground stays unbroken. */
 .card {
-  border-radius: 24px;
-  background: var(--panel);
   border: 1px solid var(--line);
+  background: var(--panel);
 }
 .tabnum {
   font-variant-numeric: tabular-nums;

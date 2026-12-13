@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Footer } from '@/components/Footer';
+import { Headline, Snowfield } from '@/components/Atmosphere';
 import { Nav } from '@/components/Nav';
 import {
   api,
@@ -65,7 +66,7 @@ function Badge({
           alignItems: 'center',
           gap: 6,
           padding: '4px 10px',
-          borderRadius: 999,
+          borderRadius: 0,
           background: 'rgba(255,255,255,0.06)',
           color: 'var(--muted)',
           fontSize: 13,
@@ -96,8 +97,8 @@ function BadgeInner({ ok, children }: { ok: boolean; children: React.ReactNode }
         alignItems: 'center',
         gap: 6,
         padding: '4px 10px',
-        borderRadius: 999,
-        background: ok ? 'rgba(125,240,255,0.1)' : 'rgba(255,138,92,0.14)',
+        borderRadius: 0,
+        background: ok ? 'rgba(11,228,228,0.1)' : 'rgba(255,107,74,0.14)',
         color: ok ? 'var(--cyan-soft)' : 'var(--warn-soft)',
         fontSize: 13,
         fontWeight: 600,
@@ -157,8 +158,8 @@ function CheckRow({
             stale
               ? 'rgba(255,255,255,0.06)'
               : ok
-                ? 'rgba(125,240,255,0.16)'
-                : 'rgba(255,138,92,0.18)'
+                ? 'rgba(11,228,228,0.16)'
+                : 'rgba(255,107,74,0.18)'
           }
           stroke={stale ? 'var(--muted)' : ok ? 'var(--cyan)' : 'var(--warn)'}
         />
@@ -201,8 +202,8 @@ function Field({ k, v }: { k: string; v: string }) {
     <div
       style={{
         padding: '10px 14px',
-        borderRadius: 12,
-        background: 'rgba(6,11,22,0.6)',
+        borderRadius: 0,
+        background: 'rgba(7,8,13,0.6)',
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
@@ -370,48 +371,43 @@ export default function OraclePage() {
     <>
       <Nav current="/oracle" />
 
-      <header
-        className="wrap"
+      <Snowfield
+        count={70}
+        fallTo={520}
         style={{
-          paddingTop: 28,
-          paddingBottom: 32,
+          padding: '64px 24px 56px',
           display: 'flex',
           flexDirection: 'column',
+          alignItems: 'center',
           gap: 22,
+          textAlign: 'center',
         }}
       >
-        <div
+        <Headline
+          lead="Prices a quantum computer"
+          plain="simply"
+          accent="can’t forge"
+          size="clamp(38px, 5.4vw, 60px)"
+        />
+        <p
           style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-            maxWidth: 820,
+            position: 'relative',
+            margin: 0,
+            maxWidth: 640,
+            fontSize: 14,
+            color: 'var(--muted)',
           }}
         >
-          <h1
-            className="display"
-            style={{
-              margin: 0,
-              fontSize: 44,
-              lineHeight: 1.08,
-              textWrap: 'balance',
-            }}
-          >
-            Prices a quantum computer can&rsquo;t forge
-          </h1>
-          <p style={{ margin: 0, fontSize: 17, color: 'var(--muted)' }}>
-            Every CoinGecko price is signed twice: ML-DSA-65 (NIST FIPS 204),
-            checked in your browser, and a Winternitz one-time signature,
-            checked on-chain by the Solana program. Each update uses a fresh
-            key.
-          </p>
-        </div>
+          Every CoinGecko price is signed twice: ML-DSA-65 (NIST FIPS 204),
+          checked in your browser, and a Winternitz one-time signature, checked
+          on-chain by the Solana program. Each update uses a fresh key.
+        </p>
         <div
           style={{
+            position: 'relative',
             display: 'flex',
             flexWrap: 'wrap',
-            borderRadius: 18,
-            background: 'rgba(14,26,44,0.6)',
+            justifyContent: 'center',
             border: '1px solid var(--line)',
           }}
         >
@@ -465,7 +461,7 @@ export default function OraclePage() {
                       style={{
                         position: 'absolute',
                         inset: 0,
-                        borderRadius: '50%',
+                        borderRadius: 0,
                         background: 'var(--cyan)',
                       }}
                     />
@@ -473,7 +469,7 @@ export default function OraclePage() {
                       style={{
                         position: 'absolute',
                         inset: 0,
-                        borderRadius: '50%',
+                        borderRadius: 0,
                         background: 'var(--cyan)',
                         animation: 'ping 1.8s ease-out infinite',
                       }}
@@ -485,7 +481,7 @@ export default function OraclePage() {
             </div>
           ))}
         </div>
-      </header>
+      </Snowfield>
 
       {error ? (
         <section className="wrap" style={{ paddingBottom: 24 }}>
@@ -599,24 +595,20 @@ export default function OraclePage() {
                 type="button"
                 onClick={() => setSelected(f.slug)}
                 aria-pressed={live}
+                className={live ? 'brc' : undefined}
                 style={{
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'flex-start',
-                  gap: 12,
-                  padding: 20,
-                  borderRadius: 22,
+                  gap: 14,
+                  padding: 22,
                   textAlign: 'left',
                   cursor: 'pointer',
-                  background: live
-                    ? 'rgba(125,240,255,0.07)'
-                    : 'rgba(14,26,44,0.55)',
+                  transition: 'border-color 0.3s',
+                  background: 'transparent',
                   border: live
-                    ? '1px solid rgba(125,240,255,0.6)'
+                    ? '1px solid rgba(11,228,228,0.55)'
                     : '1px solid var(--line)',
-                  boxShadow: live
-                    ? '0 0 0 4px rgba(125,240,255,0.06), 0 24px 48px rgba(0,0,0,0.35)'
-                    : undefined,
                 }}
               >
                 <div
@@ -656,7 +648,11 @@ export default function OraclePage() {
                   >
                     <span
                       className="display tabnum"
-                      style={{ fontSize: 30, lineHeight: 1.15 }}
+                      style={{
+                        fontSize: 36,
+                        lineHeight: 1.1,
+                        letterSpacing: '-1.5px',
+                      }}
                     >
                       {showing ? `$${showing.price}` : '—'}
                     </span>
@@ -674,7 +670,7 @@ export default function OraclePage() {
                         points={sparkline(loaded.history)}
                         fill="none"
                         stroke="var(--cyan)"
-                        strokeWidth="2"
+                        strokeWidth="1.6"
                         strokeLinejoin="round"
                         strokeLinecap="round"
                         strokeDasharray="260"
@@ -855,7 +851,7 @@ export default function OraclePage() {
                 style={{
                   margin: 0,
                   padding: 16,
-                  borderRadius: 14,
+                  borderRadius: 0,
                   background: '#030710',
                   fontSize: 13,
                   lineHeight: 1.75,
@@ -868,12 +864,12 @@ export default function OraclePage() {
                 {a.payload_hex.slice(0, 208)}
                 <span
                   style={{
-                    background: tamper ? 'var(--warn)' : 'rgba(125,240,255,0.16)',
+                    background: tamper ? 'var(--warn)' : 'rgba(11,228,228,0.16)',
                     color: tamper ? '#1a0802' : 'var(--ink)',
                     padding: '1px 4px',
-                    borderRadius: 4,
+                    borderRadius: 0,
                     boxShadow: tamper
-                      ? '0 0 16px rgba(255,138,92,0.8)'
+                      ? '0 0 16px rgba(255,107,74,0.8)'
                       : undefined,
                   }}
                 >
@@ -932,7 +928,7 @@ export default function OraclePage() {
                   bottom: 10,
                   width: 2,
                   background:
-                    'linear-gradient(to bottom, rgba(125,240,255,0.15), var(--cyan), rgba(125,240,255,0.15))',
+                    'linear-gradient(to bottom, rgba(11,228,228,0.15), var(--cyan), rgba(11,228,228,0.15))',
                 }}
               />
               {a && verification?.decoded
@@ -942,7 +938,7 @@ export default function OraclePage() {
                       tag: 'Next, committed',
                       root: short(hex(verification.decoded.nextKey), 4, 4),
                       style: {
-                        border: '1px dashed rgba(125,240,255,0.5)',
+                        border: '1px dashed rgba(11,228,228,0.5)',
                         color: 'var(--cyan-soft)',
                         animation: 'settle .6s ease-out both',
                       } as const,
@@ -953,10 +949,10 @@ export default function OraclePage() {
                       root: loaded?.signingKey
                         ? short(loaded.signingKey, 4, 4)
                         : 'from the previous update',
+                      cls: 'brc',
                       style: {
-                        background: 'rgba(125,240,255,0.12)',
-                        border: '1px solid var(--cyan)',
-                        boxShadow: '0 0 24px rgba(125,240,255,0.18)',
+                        border: '1px solid rgba(11,228,228,0.55)',
+                        color: 'var(--ink)',
                       } as const,
                     },
                     {
@@ -964,8 +960,8 @@ export default function OraclePage() {
                       tag: 'Used, now useless',
                       root: '—',
                       style: {
-                        background: 'rgba(6,11,22,0.6)',
-                        color: 'var(--dim)',
+                        border: '1px solid var(--line)',
+                        color: 'var(--muted)',
                       } as const,
                     },
                   ]
@@ -973,12 +969,13 @@ export default function OraclePage() {
                       .map((k) => (
                         <div
                           key={k.n}
+                          className={'cls' in k ? k.cls : undefined}
                           style={{
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 4,
                             padding: '12px 14px',
-                            borderRadius: 14,
+                            fontSize: 13,
                             ...k.style,
                           }}
                         >
@@ -1040,7 +1037,7 @@ export default function OraclePage() {
                 alignItems: 'center',
                 justifyContent: 'center',
                 minHeight: 48,
-                borderRadius: 14,
+                borderRadius: 0,
                 border: '1px solid var(--line-strong)',
                 color: 'var(--ink)',
                 textDecoration: 'none',

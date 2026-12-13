@@ -18,6 +18,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Footer } from '@/components/Footer';
+import { Headline, Snowfield } from '@/components/Atmosphere';
 import { Nav } from '@/components/Nav';
 import { api, type FeedEntry } from '@/lib/api';
 import { explorerAddress, explorerTx, getAccount, readFeed } from '@/lib/chain';
@@ -100,7 +101,7 @@ function Panel({
         display: 'flex',
         flexDirection: 'column',
         gap: 14,
-        borderColor: tone === 'warn' ? 'rgba(255,138,92,0.35)' : 'var(--line)',
+        borderColor: tone === 'warn' ? 'rgba(255,107,74,0.35)' : 'var(--line)',
       }}
     >
       {title ? (
@@ -118,8 +119,8 @@ function Stat({ k, v, hint }: { k: string; v: string; hint?: string }) {
     <div
       style={{
         padding: '12px 14px',
-        borderRadius: 12,
-        background: 'rgba(6,11,22,0.6)',
+        borderRadius: 0,
+        background: 'rgba(7,8,13,0.6)',
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
@@ -137,7 +138,7 @@ function Stat({ k, v, hint }: { k: string; v: string; hint?: string }) {
 const buttonStyle = (kind: 'primary' | 'ghost' | 'danger'): React.CSSProperties => ({
   minHeight: 48,
   padding: '0 20px',
-  borderRadius: 14,
+  borderRadius: 0,
   fontWeight: kind === 'primary' ? 700 : 500,
   cursor: 'pointer',
   background: kind === 'primary' ? 'var(--cyan)' : 'transparent',
@@ -156,9 +157,9 @@ const buttonStyle = (kind: 'primary' | 'ghost' | 'danger'): React.CSSProperties 
 const inputStyle: React.CSSProperties = {
   minHeight: 48,
   padding: '0 14px',
-  borderRadius: 12,
+  borderRadius: 0,
   border: '1px solid var(--line)',
-  background: 'rgba(6,11,22,0.7)',
+  background: 'rgba(7,8,13,0.7)',
   fontSize: 15,
   minWidth: 0,
 };
@@ -308,6 +309,17 @@ export default function VaultPage() {
   const remaining = chain
     ? remainingUsdE6(chain.vault, Math.floor(Date.now() / 1000))
     : 0n;
+
+  // Integer percentage of today's allowance already spent, for the limit bar.
+  // Derived from `remaining` rather than `spentUsdE6` so the day rollover is
+  // already applied: a stale `spentUsdE6` would draw yesterday's bar.
+  const usedPct =
+    chain && chain.vault.dailyLimitUsdE6 > 0n
+      ? Number(
+          ((chain.vault.dailyLimitUsdE6 - remaining) * 100n) /
+            chain.vault.dailyLimitUsdE6,
+        )
+      : 0;
 
   // ---------------------------------------------------------------- create
   const create = async () => {
@@ -524,10 +536,46 @@ export default function VaultPage() {
   return (
     <>
       <Nav current="/vault" />
+
+      <Snowfield
+        count={70}
+        fallTo={420}
+        style={{
+          padding: '56px 24px 44px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 18,
+          textAlign: 'center',
+        }}
+      >
+        <Headline
+          lead="Your wallet spends a little."
+          plain="your quantum key"
+          accent="holds the rest"
+          size="clamp(36px, 5vw, 56px)"
+        />
+        <p
+          style={{
+            position: 'relative',
+            margin: 0,
+            maxWidth: 660,
+            fontSize: 14,
+            color: 'var(--muted)',
+          }}
+        >
+          A Permafrost vault spends two ways. Your wallet moves up to a daily
+          USD limit, priced by the <Link href="/oracle">signed oracle</Link>. A
+          24-word recovery phrase moves everything, with a hash-based signature
+          the program checks in {MEASURED.withdrawPqCu} compute units — and can
+          switch the wallet off permanently.
+        </p>
+      </Snowfield>
+
       <section
         className="wrap"
         style={{
-          paddingTop: 28,
+          paddingTop: 8,
           paddingBottom: 48,
           display: 'flex',
           flexDirection: 'column',
@@ -535,27 +583,6 @@ export default function VaultPage() {
           maxWidth: 1000,
         }}
       >
-        <header style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <h1
-            className="display"
-            style={{
-              margin: 0,
-              fontSize: 'clamp(28px, 4.5vw, 40px)',
-              lineHeight: 1.1,
-              textWrap: 'balance',
-            }}
-          >
-            Keep the convenient key. Cap what it can lose.
-          </h1>
-          <p style={{ margin: 0, fontSize: 17, color: 'var(--muted)' }}>
-            A Permafrost vault spends two ways. Your wallet moves up to a daily
-            USD limit, priced by the{' '}
-            <Link href="/oracle">signed oracle</Link>. A 24-word recovery phrase
-            moves everything, with a hash-based signature the program checks in{' '}
-            {MEASURED.withdrawPqCu} compute units — and can switch the wallet
-            off permanently.
-          </p>
-        </header>
 
         {error ? (
           <div
@@ -563,7 +590,7 @@ export default function VaultPage() {
             role="alert"
             style={{
               padding: 18,
-              borderColor: 'rgba(255,138,92,0.45)',
+              borderColor: 'rgba(255,107,74,0.45)',
               color: 'var(--warn-soft)',
             }}
           >
@@ -746,8 +773,8 @@ export default function VaultPage() {
                 <div
                   style={{
                     padding: 16,
-                    borderRadius: 14,
-                    background: 'rgba(6,11,22,0.75)',
+                    borderRadius: 0,
+                    background: 'rgba(7,8,13,0.75)',
                     border: '1px solid var(--line-strong)',
                     display: 'grid',
                     gap: 8,
@@ -956,6 +983,82 @@ export default function VaultPage() {
                   hint={feedFresh ? `fresh, ${ageSecs}s old` : `stale, ${ageSecs}s old`}
                 />
               </div>
+
+              {chain.vault.mode === 'Hybrid' ? (
+                <div
+                  style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      fontSize: 13,
+                    }}
+                  >
+                    <span style={{ color: 'var(--muted)' }}>
+                      wallet key today
+                    </span>
+                    <span style={{ color: 'var(--ink-2)' }}>
+                      {formatUsdE6(chain.vault.dailyLimitUsdE6 - remaining)} of{' '}
+                      {formatUsdE6(chain.vault.dailyLimitUsdE6)} used
+                    </span>
+                  </div>
+                  <div
+                    role="img"
+                    aria-label={`${formatUsdE6(remaining)} of ${formatUsdE6(chain.vault.dailyLimitUsdE6)} still spendable by the wallet today`}
+                    style={{ height: 8, background: 'rgba(11,228,228,0.1)' }}
+                  >
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${usedPct}%`,
+                        background: 'var(--cyan)',
+                        boxShadow: '0 0 12px rgba(11,228,228,0.6)',
+                        animation:
+                          'fill 1.3s cubic-bezier(.2,.8,.2,1) .2s both',
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                /* Lockdown is one-way, so the vault card ices over for good. */
+                <div
+                  style={{
+                    position: 'relative',
+                    overflow: 'hidden',
+                    padding: '16px 18px',
+                    border: '1px solid rgba(234,246,255,0.4)',
+                    background:
+                      'linear-gradient(155deg, rgba(234,246,255,0.16), rgba(11,228,228,0.05) 45%, rgba(234,246,255,0.11))',
+                    backdropFilter: 'blur(2px)',
+                    animation: 'frost 1.1s ease-out both',
+                    fontSize: 14,
+                  }}
+                >
+                  <svg
+                    width="140"
+                    height="140"
+                    viewBox="0 0 140 140"
+                    aria-hidden="true"
+                    style={{ position: 'absolute', top: -8, left: -8 }}
+                  >
+                    <g
+                      stroke="rgba(234,246,255,0.75)"
+                      strokeWidth="1.4"
+                      fill="none"
+                      strokeLinecap="round"
+                    >
+                      <path d="M10 10l60 60M10 10l70 18M10 10l18 70M40 40l14-22M40 40l-22 14M62 62l16-8M62 62l-8 16" />
+                    </g>
+                  </svg>
+                  <span style={{ position: 'relative' }}>
+                    The wallet key is frozen. This vault is post-quantum only —
+                    the recovery phrase is the one way left to move anything,
+                    and it still works.
+                  </span>
+                </div>
+              )}
               <span style={{ fontSize: 13, color: 'var(--dim)' }}>
                 <a href={explorerAddress(active.address)} target="_blank" rel="noreferrer">
                   {active.address}

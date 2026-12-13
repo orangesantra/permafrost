@@ -1,23 +1,20 @@
 import type { Metadata } from 'next';
-import { Geist, Geist_Mono, Unbounded } from 'next/font/google';
+import { Azeret_Mono, Space_Grotesk } from 'next/font/google';
 
 import './globals.css';
 
-// No `weight`: all three are variable fonts, and next/font's Google loader
-// fails on an explicit weight list for them.
-const unbounded = Unbounded({
+// No `weight`: both are variable fonts, and next/font's Google loader fails on
+// an explicit weight list for them. Azeret Mono is the body face as well as
+// the data face — this design is monospace throughout, and Space Grotesk is
+// the only thing that is not.
+const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
-  variable: '--font-unbounded',
+  variable: '--font-display',
   display: 'swap',
 });
-const geist = Geist({
+const azeretMono = Azeret_Mono({
   subsets: ['latin'],
-  variable: '--font-geist',
-  display: 'swap',
-});
-const geistMono = Geist_Mono({
-  subsets: ['latin'],
-  variable: '--font-geist-mono',
+  variable: '--font-mono',
   display: 'swap',
 });
 
@@ -35,8 +32,8 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${unbounded.variable} ${geist.variable} ${geistMono.variable}`}
-        style={{ fontFamily: 'var(--font-geist), system-ui, sans-serif' }}
+        className={`${spaceGrotesk.variable} ${azeretMono.variable}`}
+        style={{ fontFamily: 'var(--font-mono), ui-monospace, monospace' }}
       >
         {children}
       </body>
