@@ -245,7 +245,7 @@ export function Headline({
   lead,
   plain,
   accent,
-  size = 'clamp(40px, 6vw, 64px)',
+  size = 'clamp(29px, 6vw, 64px)',
 }: {
   lead: string;
   plain: string;
@@ -256,7 +256,13 @@ export function Headline({
     fontFamily: 'var(--font-display), system-ui, sans-serif',
     fontSize: size,
     lineHeight: 1.15,
-    letterSpacing: '-3px',
+    // In em, not px: -3px is the design's value at 64px, and the same ratio
+    // keeps the tracking honest once clamp() scales the type down on a phone.
+    letterSpacing: '-0.05em',
+    // A flex child sizes to its content, so without this the headline runs
+    // past a narrow viewport and `overflow: hidden` clips it mid-word rather
+    // than wrapping.
+    maxWidth: '100%',
   };
   return (
     <div
@@ -267,6 +273,7 @@ export function Headline({
         flexDirection: 'column',
         alignItems: 'center',
         textAlign: 'center',
+        width: '100%',
       }}
     >
       <h1 style={{ ...type, margin: 0, fontWeight: 500, color: 'var(--ink-2)' }}>

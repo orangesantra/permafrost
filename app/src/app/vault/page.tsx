@@ -553,12 +553,13 @@ export default function VaultPage() {
           lead="Your wallet spends a little."
           plain="your quantum key"
           accent="holds the rest"
-          size="clamp(36px, 5vw, 56px)"
+          size="clamp(25px, 5vw, 56px)"
         />
         <p
           style={{
             position: 'relative',
             margin: 0,
+            width: '100%',
             maxWidth: 660,
             fontSize: 14,
             color: 'var(--muted)',

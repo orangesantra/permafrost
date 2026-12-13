@@ -278,3 +278,28 @@ textarea {
 .tabnum {
   font-variant-numeric: tabular-nums;
 }
+
+/* The masthead: wordmark left, the three sections optically centred by a
+   matching empty column on the right. On a phone the wordmark drops and the
+   snowflake carries the brand on its own. */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 0 20px;
+  background: rgba(12, 14, 21, 0.86);
+  backdrop-filter: blur(5px);
+}
+@media (max-width: 560px) {
+  .nav {
+    padding: 0 14px;
+  }
+  .nav-wordmark {
+    display: none;
+  }
+}

@@ -387,12 +387,13 @@ export default function OraclePage() {
           lead="Prices a quantum computer"
           plain="simply"
           accent="can’t forge"
-          size="clamp(38px, 5.4vw, 60px)"
+          size="clamp(27px, 5.4vw, 60px)"
         />
         <p
           style={{
             position: 'relative',
             margin: 0,
+            width: '100%',
             maxWidth: 640,
             fontSize: 14,
             color: 'var(--muted)',
