@@ -74,25 +74,6 @@ Permafrost addresses the part of that problem a contract actually can:
 3. **Scanner** — paste a wallet, see the USD value currently secured only by
    Ed25519, then migrate.
 
-## Honest limitations
-
-- Every Solana transaction still needs an Ed25519 **fee payer** signature. Our
-  *authorisation* is quantum-safe; the fee payer is not. An attacker who breaks
-  a relayer's key can spend that relayer's SOL but cannot forge a price or move
-  vault funds, because the signed message binds amount, destination and the next
-  key.
-- Validator consensus uses Ed25519. Out of scope.
-- The scanner reads balances from **mainnet**, because that is where the prices
-  it needs exist; the program, the feeds and the vaults are on **devnet**. The
-  footer on each page says which.
-- The vault's **fee payer** is the browser wallet, so opening, depositing and
-  even a quantum-safe withdrawal all need an Ed25519 signature to pay for the
-  packet. That is the first limitation above, in practice.
-- The recovery phrase is stored in the browser encrypted under a password. That
-  is a convenience, not a backup: clearing site data takes it with it, and the
-  24 words are the only copy that survives.
-- The Winternitz implementation is **unaudited**, by its own README.
-
 ## Measured properties
 
 | Property | Value |
