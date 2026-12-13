@@ -433,15 +433,16 @@ export default function OraclePage() {
             <div
               key={cell.k}
               style={{
-                flex: '1 1 200px',
-                padding: '14px 20px',
+                flex: '0 1 auto',
+                padding: '12px 20px',
                 borderLeft: i === 0 ? undefined : '1px solid var(--line)',
                 display: 'flex',
                 flexDirection: 'column',
+                alignItems: 'flex-start',
                 minWidth: 0,
               }}
             >
-              <span style={{ fontSize: 13, color: 'var(--dim)' }}>{cell.k}</span>
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>{cell.k}</span>
               <span
                 className={cell.mono ? 'mono' : undefined}
                 style={{

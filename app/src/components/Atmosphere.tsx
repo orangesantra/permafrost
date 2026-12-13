@@ -136,75 +136,85 @@ export function IceCore() {
     [],
   );
 
+  // Feather every edge so the scene dissolves into the page instead of ending
+  // at a rectangle. The old version drew four of them at once: a #000 fill, a
+  // 1px border, a box-shadow and an `overflow: hidden` clip, all against a
+  // page that is #0c0e15 rather than black.
+  // The radii matter more than they look: a mask only reaches transparent if
+  // its ellipse is no wider than the box's half-width. At 74% of 280px the
+  // x-radius was 207px against a 140px half-width, so the edge was still
+  // ~57% opaque and the rectangle survived. 50% x 42% lands on zero at every
+  // edge.
+  const feather =
+    'radial-gradient(ellipse 50% 42% at 50% 42%, #000 34%, rgba(0,0,0,0.5) 64%, transparent 100%)';
+  // The ice is masked too. `screen` alone would be enough only while the
+  // backdrop stays pure black, and a stacking context above it is enough to
+  // bring its own black square back.
+  const iceFeather =
+    'radial-gradient(ellipse 78% 78% at 50% 50%, #000 62%, rgba(0,0,0,0.6) 84%, transparent 100%)';
+
   return (
     <div
       aria-hidden="true"
       style={{
         position: 'relative',
-        zIndex: 0,
         marginTop: 4,
         width: 280,
         height: 344,
         flex: 'none',
-        overflow: 'hidden',
-        background: '#000',
-        border: '1px solid rgba(170,228,255,0.16)',
-        boxShadow:
-          '0 30px 90px rgba(0,0,0,0.65), 0 0 60px rgba(42,185,255,0.14)',
       }}
     >
+      {/* An unbounded glow, so the light has no edge of its own. */}
       <div
         style={{
           position: 'absolute',
-          left: '-22%',
-          top: '-28%',
-          width: '92%',
-          height: '72%',
+          inset: '-28%',
           background:
-            'radial-gradient(closest-side, rgba(40,85,242,0.85), rgba(40,85,242,0.32) 55%, rgba(40,85,242,0))',
-          filter: 'blur(4px)',
-          animation: 'drift 9s ease-in-out infinite',
+            'radial-gradient(closest-side, rgba(42,185,255,0.22), rgba(42,185,255,0.07) 55%, rgba(42,185,255,0))',
         }}
       />
       <div
         style={{
           position: 'absolute',
-          right: '-26%',
-          top: '-24%',
-          width: '96%',
-          height: '66%',
-          background:
-            'radial-gradient(closest-side, rgba(56,242,255,0.92), rgba(56,242,255,0.42) 42%, rgba(40,85,242,0.14) 74%, rgba(56,242,255,0))',
-          filter: 'blur(4px)',
-          animation: 'drift2 11s ease-in-out infinite',
+          inset: 0,
+          overflow: 'hidden',
+          WebkitMaskImage: feather,
+          maskImage: feather,
         }}
-      />
-      {ribbons.map((ribbon, at) => (
-        <div key={at} style={ribbon} />
-      ))}
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: '34%',
-          height: '26%',
-          background: 'linear-gradient(rgba(0,0,0,0), #000)',
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: '59%',
-          bottom: 0,
-          background: '#000',
-        }}
-      />
-      {stars.map((star, at) => (
-        <span key={at} style={star} />
-      ))}
+      >
+        <div
+          style={{
+            position: 'absolute',
+            left: '-22%',
+            top: '-28%',
+            width: '92%',
+            height: '72%',
+            background:
+              'radial-gradient(closest-side, rgba(40,85,242,0.85), rgba(40,85,242,0.32) 55%, rgba(40,85,242,0))',
+            filter: 'blur(4px)',
+            animation: 'drift 9s ease-in-out infinite',
+          }}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            right: '-26%',
+            top: '-24%',
+            width: '96%',
+            height: '66%',
+            background:
+              'radial-gradient(closest-side, rgba(56,242,255,0.92), rgba(56,242,255,0.42) 42%, rgba(40,85,242,0.14) 74%, rgba(56,242,255,0))',
+            filter: 'blur(4px)',
+            animation: 'drift2 11s ease-in-out infinite',
+          }}
+        />
+        {ribbons.map((ribbon, at) => (
+          <div key={at} style={ribbon} />
+        ))}
+        {stars.map((star, at) => (
+          <span key={at} style={star} />
+        ))}
+      </div>
       {/* Shot on black, so `screen` drops the background and leaves the ice. */}
       <img
         src="/permafrost-core.webp"
@@ -217,11 +227,14 @@ export function IceCore() {
           height: 'auto',
           opacity: 0.92,
           mixBlendMode: 'screen',
+          WebkitMaskImage: iceFeather,
+          maskImage: iceFeather,
           animation: 'float 4.5s ease-in-out infinite',
         }}
       />
     </div>
   );
+
 }
 
 /**
