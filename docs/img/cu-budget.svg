@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="923" height="298" viewBox="0 0 923 298" role="img" aria-label="Compute is a non-issue: verification is 2.5% of a transaction's ceiling">
+<rect width="923" height="298" fill="#0c0e15" rx="2"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="28" y="30" fill="#ffffff" font-size="15" font-weight="600">Compute is a non-issue: verification is 2.5% of a transaction's ceiling</text>
+<text x="28" y="50" fill="#898989" font-size="11.5">Measured on devnet and in LiteSVM.</text>
+<line x1="748.0" y1="64" x2="748.0" y2="254" stroke="#ff6b4a" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="748.0" y="58" fill="#ff6b4a" font-size="10.5" text-anchor="end">200,000 CU instruction budget</text>
+<text x="266" y="91" fill="#bfbfbf" font-size="11.5" text-anchor="end">Winternitz verification alone</text>
+<rect x="278" y="78" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="78" width="80.6" height="17" fill="#4bd4d4" opacity="0.16" stroke="#4bd4d4" stroke-width="1"><animate attributeName="width" values="0;80.6" dur="1.1s" begin="0.00s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="368.6" y="91" fill="#4bd4d4" font-size="11">34,319 CU</text>
+<text x="266" y="121" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  (devnet)</text>
+<rect x="278" y="108" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="108" width="88.9" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;88.9" dur="1.1s" begin="0.08s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="376.9" y="121" fill="#0be4e4" font-size="11">37,818 CU</text>
+<text x="266" y="151" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  (LiteSVM F8)</text>
+<rect x="278" y="138" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="138" width="88.9" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;88.9" dur="1.1s" begin="0.16s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="376.9" y="151" fill="#0be4e4" font-size="11">37,816 CU</text>
+<text x="266" y="181" fill="#bfbfbf" font-size="11.5" text-anchor="end">lockdown  (LiteSVM V10)</text>
+<rect x="278" y="168" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="168" width="88.0" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;88.0" dur="1.1s" begin="0.24s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="376.0" y="181" fill="#0be4e4" font-size="11">37,454 CU</text>
+<text x="266" y="211" fill="#bfbfbf" font-size="11.5" text-anchor="end">withdraw_pq  (browser + LiteSVM)</text>
+<rect x="278" y="198" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="198" width="90.2" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;90.2" dur="1.1s" begin="0.32s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="378.2" y="211" fill="#0be4e4" font-size="11">38,404 CU</text>
+<text x="266" y="241" fill="#bfbfbf" font-size="11.5" text-anchor="end">reject before verifying</text>
+<rect x="278" y="228" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="228" width="8.2" height="17" fill="#4bd4d4" opacity="0.16" stroke="#4bd4d4" stroke-width="1"><animate attributeName="width" values="0;8.2" dur="1.1s" begin="0.40s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="296.2" y="241" fill="#4bd4d4" font-size="11">3,504 CU</text>
+<text x="28" y="284" fill="#6e7078" font-size="10.5">The ~3,500 CU above bare verification is Anchor framing, account checks and the Keccak digest of the 181-byte message.</text>
+</g></svg>

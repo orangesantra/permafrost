@@ -106,6 +106,7 @@ Permafrost addresses the part of that problem a contract actually can:
 | Browser WOTS signer | 126 KB wasm (58 KB gzipped), **1.7-3.2 ms** to sign in Chromium over five runs, byte-identical to native |
 | Live on devnet | 5 feeds signed and updated; 37,818 CU per update |
 
+How the whole protocol works, in diagrams: [`docs/architecture.md`](docs/architecture.md).
 Full numbers and how to reproduce them: [`docs/measurements.md`](docs/measurements.md).
 The engineering decisions behind them: [`docs/decisions.md`](docs/decisions.md).
 The hackathon write-up, including how each CoinGecko endpoint is used:
@@ -119,7 +120,7 @@ programs/permafrost/   Anchor program: feed + vault, on-chain WOTS verification
 services/              Oracle publisher (CoinGecko → sign → submit)
 app/                   Next.js frontend: scanner, oracle, vault
 gates/                 Cross-language conformance gates (g2-mldsa, g3-wasm)
-docs/                  Decisions, measurements, threat model
+docs/                  Architecture, decisions, measurements, threat model
 ```
 
 ## Build

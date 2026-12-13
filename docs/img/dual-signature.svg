@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="340" viewBox="0 0 920 340" role="img" aria-label="One payload, two signatures">
+<rect width="920" height="340" fill="#0c0e15" rx="2"/>
+<defs><marker id="d1" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#6e7078"/></marker></defs>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="26" y="30" fill="#ffffff" font-size="15" font-weight="600">One payload. Two signatures. Two verifiers that never have to agree with each other.</text>
+<text x="26" y="50" fill="#898989" font-size="11.5">The attestation is checked by an independent library against the same bytes the chain accepted — so a passing check means more than &quot;we verified our own signature&quot;.</text>
+<rect x="26" y="134" width="186" height="76" fill="#0be4e4" opacity="0.07" stroke="#0be4e4" stroke-width="1"/>
+<text x="119.0" y="156" fill="#7ff3f3" font-size="13" text-anchor="middle">PriceUpdate</text>
+<text x="119.0" y="173" fill="#898989" font-size="9.5" text-anchor="middle">canonical bytes — 181 B</text>
+<text x="119.0" y="187" fill="#6e7078" font-size="9.5" text-anchor="middle">pq-core, the one definition</text>
+<rect x="252" y="76" width="112" height="66" fill="#0be4e4" opacity="0.06" stroke="#0be4e4" stroke-width="1"/>
+<text x="308.0" y="98" fill="#ffffff" font-size="11.5" text-anchor="middle">Keccak-256</text>
+<text x="308.0" y="115" fill="#898989" font-size="9.5" text-anchor="middle">sol_keccak256 on-chain</text>
+<rect x="386" y="76" width="100" height="66" fill="#0be4e4" opacity="0.06" stroke="#0be4e4" stroke-width="1"/>
+<text x="436.0" y="98" fill="#ffffff" font-size="11.5" text-anchor="middle">digest</text>
+<text x="436.0" y="115" fill="#898989" font-size="9.5" text-anchor="middle">32 B</text>
+<rect x="508" y="76" width="166" height="66" fill="#0be4e4" opacity="0.06" stroke="#0be4e4" stroke-width="1"/>
+<text x="591.0" y="98" fill="#ffffff" font-size="11.5" text-anchor="middle">Winternitz OTS</text>
+<text x="591.0" y="115" fill="#898989" font-size="9.5" text-anchor="middle">sign at position seq</text>
+<text x="591.0" y="129" fill="#6e7078" font-size="9.5" text-anchor="middle">849 B signature</text>
+<rect x="696" y="76" width="198" height="66" fill="#0be4e4" opacity="0.06" stroke="#0be4e4" stroke-width="1"/>
+<text x="795.0" y="98" fill="#ffffff" font-size="11.5" text-anchor="middle">the program verifies</text>
+<text x="795.0" y="115" fill="#898989" font-size="9.5" text-anchor="middle">34,319 CU · on-chain</text>
+<text x="795.0" y="129" fill="#6e7078" font-size="9.5" text-anchor="middle">and rotates the key</text>
+<path d="M368 109 L381 109" stroke="#262a35" stroke-width="1.5" marker-end="url(#d1)"/>
+<path d="M490 109 L503 109" stroke="#262a35" stroke-width="1.5" marker-end="url(#d1)"/>
+<path d="M678 109 L691 109" stroke="#262a35" stroke-width="1.5" marker-end="url(#d1)"/>
+<circle r="3.5" cy="154" cx="214" fill="#0be4e4"><animate attributeName="cx" values="214;894" dur="5s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.06;0.9;1" dur="5s" repeatCount="indefinite"/></circle>
+<rect x="252" y="222" width="198" height="66" fill="#ff6b4a" opacity="0.05" stroke="#ff6b4a" stroke-width="1"/>
+<text x="351.0" y="244" fill="#ffffff" font-size="11.5" text-anchor="middle">ML-DSA-65  (FIPS 204)</text>
+<text x="351.0" y="261" fill="#898989" font-size="9.5" text-anchor="middle">deterministic, over the payload</text>
+<text x="351.0" y="275" fill="#6e7078" font-size="9.5" text-anchor="middle">3,309 B signature</text>
+<rect x="474" y="222" width="160" height="66" fill="#ff6b4a" opacity="0.05" stroke="#ff6b4a" stroke-width="1"/>
+<text x="554.0" y="244" fill="#ffffff" font-size="11.5" text-anchor="middle">HTTP attestation</text>
+<text x="554.0" y="261" fill="#898989" font-size="9.5" text-anchor="middle">GET /feeds/:key/latest</text>
+<text x="554.0" y="275" fill="#6e7078" font-size="9.5" text-anchor="middle">13 KB, off-chain</text>
+<rect x="658" y="222" width="236" height="66" fill="#ff6b4a" opacity="0.05" stroke="#ff6b4a" stroke-width="1"/>
+<text x="776.0" y="244" fill="#ffffff" font-size="11.5" text-anchor="middle">the browser verifies</text>
+<text x="776.0" y="261" fill="#898989" font-size="9.5" text-anchor="middle">@noble/post-quantum — not our Rust</text>
+<text x="776.0" y="275" fill="#6e7078" font-size="9.5" text-anchor="middle">+ 1,952 B verifying key</text>
+<path d="M454 255 L469 255" stroke="#262a35" stroke-width="1.5" marker-end="url(#d1)"/>
+<path d="M638 255 L653 255" stroke="#262a35" stroke-width="1.5" marker-end="url(#d1)"/>
+<circle r="3.5" cy="300" cx="214" fill="#ff6b4a"><animate attributeName="cx" values="214;894" dur="5s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.06;0.9;1" dur="5s" repeatCount="indefinite"/></circle>
+<path d="M212 158 C 234 158, 234 109, 250 109" stroke="#0be4e4" stroke-width="1.5" fill="none" opacity="0.55"/>
+<path d="M212 186 C 234 186, 234 255, 250 255" stroke="#ff6b4a" stroke-width="1.5" fill="none" opacity="0.5"/>
+<text x="26" y="324" fill="#6e7078" font-size="10.5">gates/g2-mldsa holds Rust and JavaScript to byte-equality on those bytes; gates/g3-wasm does the same for the Winternitz signer.</text>
+</g></svg>

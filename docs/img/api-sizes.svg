@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="966" height="268" viewBox="0 0 966 268" role="img" aria-label="What the HTTP API costs, and why history omits signatures">
+<rect width="966" height="268" fill="#0c0e15" rx="2"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="28" y="30" fill="#ffffff" font-size="15" font-weight="600">What the HTTP API costs, and why history omits signatures</text>
+<text x="28" y="50" fill="#898989" font-size="11.5">curl | wc -c against the live publisher: five feeds, eight attestations each.</text>
+<line x1="736.0" y1="64" x2="736.0" y2="224" stroke="#ff6b4a" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="736.0" y="58" fill="#ff6b4a" font-size="10.5" text-anchor="end"></text>
+<text x="294" y="91" fill="#bfbfbf" font-size="11.5" text-anchor="end">GET /health</text>
+<rect x="306" y="78" width="430" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="306" y="78" width="4.1" height="17" fill="#4bd4d4" opacity="0.16" stroke="#4bd4d4" stroke-width="1"><animate attributeName="width" values="0;4.1" dur="1.1s" begin="0.00s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="320.1" y="91" fill="#4bd4d4" font-size="11">715 B</text>
+<text x="294" y="121" fill="#bfbfbf" font-size="11.5" text-anchor="end">GET /feeds/sol-usd/history?limit=50</text>
+<rect x="306" y="108" width="430" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="306" y="108" width="10.1" height="17" fill="#4bd4d4" opacity="0.16" stroke="#4bd4d4" stroke-width="1"><animate attributeName="width" values="0;10.1" dur="1.1s" begin="0.08s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="326.1" y="121" fill="#4bd4d4" font-size="11">1,758 B</text>
+<text x="294" y="151" fill="#bfbfbf" font-size="11.5" text-anchor="end">GET /feeds</text>
+<rect x="306" y="138" width="430" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="306" y="138" width="31.2" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;31.2" dur="1.1s" begin="0.16s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="347.2" y="151" fill="#0be4e4" font-size="11">5,437 B · the 1,952 B ML-DSA key, once</text>
+<text x="294" y="181" fill="#bfbfbf" font-size="11.5" text-anchor="end">GET /feeds/sol-usd/latest</text>
+<rect x="306" y="168" width="430" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="306" y="168" width="74.7" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;74.7" dur="1.1s" begin="0.24s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="390.7" y="181" fill="#0be4e4" font-size="11">13,027 B · 8.5 KB of signatures</text>
+<text x="294" y="211" fill="#bfbfbf" font-size="11.5" text-anchor="end">...  /history?limit=50&amp;full=true</text>
+<rect x="306" y="198" width="430" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="306" y="198" width="410.8" height="17" fill="#ff6b4a" opacity="0.26" stroke="#ff6b4a" stroke-width="1"><animate attributeName="width" values="0;410.8" dur="1.1s" begin="0.32s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="726.8" y="211" fill="#ff6b4a" font-size="11">71,646 B · same 8 records</text>
+<text x="28" y="254" fill="#6e7078" font-size="10.5">Signatures are 97% of the bytes. A chart needs 1.8 KB; the verification panel needs one /latest.</text>
+</g></svg>

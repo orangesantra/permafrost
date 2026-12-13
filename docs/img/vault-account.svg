@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="310" viewBox="0 0 900 310" role="img" aria-label="Vault — on-chain account layout">
+<rect width="900" height="310" fill="#0c0e15" rx="2"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="30" y="30" fill="#ffffff" font-size="15" font-weight="600">Vault — on-chain account layout</text>
+<text x="30" y="50" fill="#898989" font-size="11.5">programs/permafrost/src/state/vault.rs.  mode is one byte: 0 Hybrid, 1 PqOnly — pinned by a test, because renumbering it could unlock a locked vault.</text>
+<text x="870" y="30" fill="#0be4e4" font-size="13" text-anchor="end">147 bytes</text>
+<rect x="30.00" y="74" width="45.71" height="58" fill="#ffffff14" stroke="#8a8f9c" stroke-width="1"/>
+<text x="52.86" y="100" fill="#ffffff" font-size="11" text-anchor="middle">disc</text>
+<text x="52.86" y="117" fill="#898989" font-size="10" text-anchor="middle">8 B</text>
+<rect x="75.71" y="74" width="234.29" height="58" fill="#0be4e433" stroke="#0be4e4" stroke-width="1"/>
+<text x="192.86" y="100" fill="#ffffff" font-size="11" text-anchor="middle">current_key</text>
+<text x="192.86" y="117" fill="#898989" font-size="10" text-anchor="middle">41 B</text>
+<rect x="310.00" y="74" width="45.71" height="58" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="332.86" y="100" fill="#ffffff" font-size="11" text-anchor="middle">seq</text>
+<text x="332.86" y="117" fill="#898989" font-size="10" text-anchor="middle">8 B</text>
+<rect x="355.71" y="74" width="5.71" height="58" fill="#ff6b4a26" stroke="#ff6b4a" stroke-width="1"/>
+<rect x="361.43" y="74" width="182.86" height="58" fill="#ff6b4a26" stroke="#ff6b4a" stroke-width="1"/>
+<text x="452.86" y="100" fill="#ffffff" font-size="11" text-anchor="middle">owner</text>
+<text x="452.86" y="117" fill="#898989" font-size="10" text-anchor="middle">32 B</text>
+<rect x="544.29" y="74" width="182.86" height="58" fill="#7ff3f314" stroke="#4bd4d4" stroke-width="1"/>
+<text x="635.71" y="100" fill="#ffffff" font-size="11" text-anchor="middle">feed</text>
+<text x="635.71" y="117" fill="#898989" font-size="10" text-anchor="middle">32 B</text>
+<rect x="727.14" y="74" width="45.71" height="58" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="750.00" y="100" fill="#ffffff" font-size="11" text-anchor="middle">limit</text>
+<text x="750.00" y="117" fill="#898989" font-size="10" text-anchor="middle">8 B</text>
+<rect x="772.86" y="74" width="45.71" height="58" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="795.71" y="100" fill="#ffffff" font-size="11" text-anchor="middle">day</text>
+<text x="795.71" y="117" fill="#898989" font-size="10" text-anchor="middle">8 B</text>
+<rect x="818.57" y="74" width="45.71" height="58" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="841.43" y="100" fill="#ffffff" font-size="11" text-anchor="middle">spent</text>
+<text x="841.43" y="117" fill="#898989" font-size="10" text-anchor="middle">8 B</text>
+<rect x="864.29" y="74" width="5.71" height="58" fill="#ffffff14" stroke="#8a8f9c" stroke-width="1"/>
+<line x1="30.00" y1="132" x2="30.00" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="30.00" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">0</text>
+<line x1="75.71" y1="132" x2="75.71" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="75.71" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">8</text>
+<line x1="310.00" y1="132" x2="310.00" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="310.00" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">49</text>
+<line x1="355.71" y1="132" x2="355.71" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="355.71" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">57</text>
+<line x1="544.29" y1="132" x2="544.29" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="544.29" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">90</text>
+<line x1="727.14" y1="132" x2="727.14" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="727.14" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">122</text>
+<line x1="772.86" y1="132" x2="772.86" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="772.86" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">130</text>
+<line x1="818.57" y1="132" x2="818.57" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="818.57" y="151" fill="#6e7078" font-size="9.5" text-anchor="middle">138</text>
+<line x1="870" y1="132" x2="870" y2="138" stroke="#6e7078" stroke-width="1"/>
+<text x="870" y="151" fill="#6e7078" font-size="9.5" text-anchor="end">147</text>
+<rect x="30" y="74" width="54" height="58" fill="#0be4e4" opacity="0.10"><animate attributeName="x" values="30;816;30" dur="9s" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" repeatCount="indefinite"/></rect>
+<rect x="30.0" y="155" width="11" height="11" fill="#ffffff14" stroke="#8a8f9c" stroke-width="1"/>
+<text x="50.0" y="164" fill="#6e7078" font-size="10.5">+0</text>
+<text x="116.0" y="164" fill="#bfbfbf" font-size="10.5" text-anchor="end">8 B</text>
+<text x="126.0" y="164" fill="#ffffff" font-size="11">Anchor discriminator</text>
+<rect x="30.0" y="179" width="11" height="11" fill="#0be4e433" stroke="#0be4e4" stroke-width="1"/>
+<text x="50.0" y="188" fill="#6e7078" font-size="10.5">+8</text>
+<text x="116.0" y="188" fill="#bfbfbf" font-size="10.5" text-anchor="end">41 B</text>
+<text x="126.0" y="188" fill="#ffffff" font-size="11">current_key  — live WOTS verifying key</text>
+<rect x="30.0" y="203" width="11" height="11" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="50.0" y="212" fill="#6e7078" font-size="10.5">+49</text>
+<text x="116.0" y="212" fill="#bfbfbf" font-size="10.5" text-anchor="end">8 B</text>
+<text x="126.0" y="212" fill="#ffffff" font-size="11">seq  u64  key position</text>
+<rect x="30.0" y="227" width="11" height="11" fill="#ff6b4a26" stroke="#ff6b4a" stroke-width="1"/>
+<text x="50.0" y="236" fill="#6e7078" font-size="10.5">+57</text>
+<text x="116.0" y="236" fill="#bfbfbf" font-size="10.5" text-anchor="end">1 B</text>
+<text x="126.0" y="236" fill="#ffffff" font-size="11">mode  0 Hybrid / 1 PqOnly</text>
+<rect x="30.0" y="251" width="11" height="11" fill="#ff6b4a26" stroke="#ff6b4a" stroke-width="1"/>
+<text x="50.0" y="260" fill="#6e7078" font-size="10.5">+58</text>
+<text x="116.0" y="260" fill="#bfbfbf" font-size="10.5" text-anchor="end">32 B</text>
+<text x="126.0" y="260" fill="#ffffff" font-size="11">owner_ed25519  the hot key</text>
+<rect x="450.0" y="155" width="11" height="11" fill="#7ff3f314" stroke="#4bd4d4" stroke-width="1"/>
+<text x="470.0" y="164" fill="#6e7078" font-size="10.5">+90</text>
+<text x="536.0" y="164" fill="#bfbfbf" font-size="10.5" text-anchor="end">32 B</text>
+<text x="546.0" y="164" fill="#ffffff" font-size="11">feed  prices the cap</text>
+<rect x="450.0" y="179" width="11" height="11" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="470.0" y="188" fill="#6e7078" font-size="10.5">+122</text>
+<text x="536.0" y="188" fill="#bfbfbf" font-size="10.5" text-anchor="end">8 B</text>
+<text x="546.0" y="188" fill="#ffffff" font-size="11">daily_limit_usd_e6  u64</text>
+<rect x="450.0" y="203" width="11" height="11" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="470.0" y="212" fill="#6e7078" font-size="10.5">+130</text>
+<text x="536.0" y="212" fill="#bfbfbf" font-size="10.5" text-anchor="end">8 B</text>
+<text x="546.0" y="212" fill="#ffffff" font-size="11">window_day  i64  unix_ts / 86400</text>
+<rect x="450.0" y="227" width="11" height="11" fill="#ffffff0a" stroke="#575b66" stroke-width="1"/>
+<text x="470.0" y="236" fill="#6e7078" font-size="10.5">+138</text>
+<text x="536.0" y="236" fill="#bfbfbf" font-size="10.5" text-anchor="end">8 B</text>
+<text x="546.0" y="236" fill="#ffffff" font-size="11">spent_usd_e6  u64</text>
+<rect x="450.0" y="251" width="11" height="11" fill="#ffffff14" stroke="#8a8f9c" stroke-width="1"/>
+<text x="470.0" y="260" fill="#6e7078" font-size="10.5">+146</text>
+<text x="536.0" y="260" fill="#bfbfbf" font-size="10.5" text-anchor="end">1 B</text>
+<text x="546.0" y="260" fill="#ffffff" font-size="11">bump  u8</text>
+</g></svg>

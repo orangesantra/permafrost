@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="923" height="328" viewBox="0 0 923 328" role="img" aria-label="Transaction size is the binding constraint, not compute">
+<rect width="923" height="328" fill="#0c0e15" rx="2"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="28" y="30" fill="#ffffff" font-size="15" font-weight="600">Transaction size is the binding constraint, not compute</text>
+<text x="28" y="50" fill="#898989" font-size="11.5">Real signed transactions, serialised and measured. One Ed25519 fee-payer signature, one ComputeBudget instruction.</text>
+<line x1="748.0" y1="64" x2="748.0" y2="284" stroke="#ff6b4a" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="748.0" y="58" fill="#ff6b4a" font-size="10.5" text-anchor="end">1,232 B packet limit</text>
+<text x="266" y="91" fill="#bfbfbf" font-size="11.5" text-anchor="end">lockdown  (LiteSVM V10)</text>
+<rect x="278" y="78" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="78" width="423.1" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;423.1" dur="1.1s" begin="0.00s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="711.1" y="91" fill="#0be4e4" font-size="11">1,109 B</text>
+<text x="266" y="121" fill="#bfbfbf" font-size="11.5" text-anchor="end">withdraw_pq  (browser, devnet)</text>
+<rect x="278" y="108" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="108" width="441.8" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;441.8" dur="1.1s" begin="0.08s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="729.8" y="121" fill="#0be4e4" font-size="11">1,158 B</text>
+<text x="266" y="151" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  (test F8)</text>
+<rect x="278" y="138" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="138" width="436.8" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;436.8" dur="1.1s" begin="0.16s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="724.8" y="151" fill="#0be4e4" font-size="11">1,145 B</text>
+<text x="266" y="181" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  + ComputeBudget</text>
+<rect x="278" y="168" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="168" width="452.1" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;452.1" dur="1.1s" begin="0.24s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="740.1" y="181" fill="#0be4e4" font-size="11">1,185 B · 47 slack</text>
+<text x="266" y="211" fill="#bfbfbf" font-size="11.5" text-anchor="end">withdraw_pq  (CLI, devnet)</text>
+<rect x="278" y="198" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="198" width="454.0" height="17" fill="#0be4e4" opacity="0.30" stroke="#0be4e4" stroke-width="1"><animate attributeName="width" values="0;454.0" dur="1.1s" begin="0.32s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="742.0" y="211" fill="#0be4e4" font-size="11">1,190 B</text>
+<text x="266" y="241" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  with 3 accounts</text>
+<rect x="278" y="228" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="228" width="477.2" height="17" fill="#ff6b4a" opacity="0.26" stroke="#ff6b4a" stroke-width="1"><animate attributeName="width" values="0;477.2" dur="1.1s" begin="0.40s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="765.2" y="241" fill="#ff6b4a" font-size="11">1,251 B · over 19</text>
+<text x="266" y="271" fill="#bfbfbf" font-size="11.5" text-anchor="end">update_price  via solana-xmss</text>
+<rect x="278" y="258" width="470" height="17" fill="#ffffff" opacity="0.025"/>
+<rect x="278" y="258" width="508.1" height="17" fill="#ff6b4a" opacity="0.26" stroke="#ff6b4a" stroke-width="1"><animate attributeName="width" values="0;508.1" dur="1.1s" begin="0.48s" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines="0.16 1 0.3 1"/></rect>
+<text x="796.1" y="271" fill="#ff6b4a" font-size="11">1,332 B · over 100</text>
+<text x="28" y="314" fill="#6e7078" font-size="10.5">Each extra account key costs 33 bytes. That is why update_price takes one account and withdraw_pq takes two.</text>
+</g></svg>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="372" viewBox="0 0 920 372" role="img" aria-label="Hybrid and PqOnly vault modes">
+<rect width="920" height="372" fill="#0c0e15" rx="2"/>
+<defs><marker id="v1" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#0be4e4"/></marker><linearGradient id="frost" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7ff3f3" stop-opacity="0.00"/><stop offset="0.5" stop-color="#7ff3f3" stop-opacity="0.22"/><stop offset="1" stop-color="#7ff3f3" stop-opacity="0.00"/></linearGradient></defs>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="26" y="30" fill="#ffffff" font-size="15" font-weight="600">Lockdown kills the breakable path and leaves the other one working. It is one-way.</text>
+<text x="26" y="50" fill="#898989" font-size="11.5">There is no instruction back to Hybrid, because someone who has broken the hot key must not be able to re-enable it.</text>
+<rect x="26" y="78" width="376" height="244" fill="#07080d" stroke="#262a35" stroke-width="1"/>
+<text x="44" y="104" fill="#ffffff" font-size="13">mode = Hybrid  (0)</text>
+<rect x="44" y="124" width="340" height="78" fill="#ff6b4a" opacity="0.16" stroke="#ff6b4a" stroke-width="1" stroke-opacity="0.9"/>
+<text x="58" y="146" fill="#ff8a70" font-size="11.5">Ed25519 hot key  —  quantum-vulnerable</text>
+<text x="58" y="166" fill="#898989" font-size="10.5">capped: daily_limit_usd_e6, priced by the feed</text>
+<text x="58" y="184" fill="#898989" font-size="10.5">refused if the price is older than 180 s</text>
+<rect x="44" y="216" width="340" height="78" fill="#0be4e4" opacity="0.13" stroke="#0be4e4" stroke-width="1.5"/>
+<rect x="44" y="216" width="340" height="78" fill="none" stroke="#0be4e4" stroke-width="1.5" opacity="0.5"><animate attributeName="opacity" values="0.1;0.75;0.1" dur="3.4s" repeatCount="indefinite"/></rect>
+<text x="58" y="238" fill="#7ff3f3" font-size="11.5">Winternitz key  —  hash-based, from 24 words</text>
+<text x="58" y="258" fill="#898989" font-size="10.5">uncapped, and reads no oracle at all</text>
+<text x="58" y="276" fill="#898989" font-size="10.5">still works if the publisher stops</text>
+<rect x="518" y="78" width="376" height="244" fill="#07080d" stroke="#262a35" stroke-width="1"/>
+<text x="536" y="104" fill="#ffffff" font-size="13">mode = PqOnly  (1)</text>
+<rect x="536" y="124" width="340" height="78" fill="#ff6b4a" opacity="0.05" stroke="#ff6b4a" stroke-width="1" stroke-opacity="0.3"/>
+<text x="550" y="146" fill="#6e7078" font-size="11.5">Ed25519 hot key  —  quantum-vulnerable</text>
+<text x="550" y="166" fill="#6e7078" font-size="10.5">every withdrawal refused: VaultLocked</text>
+<text x="550" y="184" fill="#6e7078" font-size="10.5">the key may be broken; it no longer matters</text>
+<line x1="536" y1="202" x2="876" y2="124" stroke="#ff6b4a" stroke-width="1" opacity="0.45"/>
+<rect x="536" y="124" width="340" height="78" fill="url(#frost)" opacity="0.9"><animate attributeName="opacity" values="0.25;0.9;0.25" dur="6s" repeatCount="indefinite"/></rect>
+<rect x="536" y="216" width="340" height="78" fill="#0be4e4" opacity="0.13" stroke="#0be4e4" stroke-width="1.5"/>
+<rect x="536" y="216" width="340" height="78" fill="none" stroke="#0be4e4" stroke-width="1.5" opacity="0.5"><animate attributeName="opacity" values="0.1;0.75;0.1" dur="3.4s" repeatCount="indefinite"/></rect>
+<text x="550" y="238" fill="#7ff3f3" font-size="11.5">Winternitz key  —  hash-based, from 24 words</text>
+<text x="550" y="258" fill="#898989" font-size="10.5">uncapped, and reads no oracle at all</text>
+<text x="550" y="276" fill="#898989" font-size="10.5">still works after lockdown</text>
+<path d="M406 200 L510 200" stroke="#0be4e4" stroke-width="2" marker-end="url(#v1)"/>
+<circle r="3" cy="200" cx="406" fill="#0be4e4"><animate attributeName="cx" values="406;506" dur="2.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.1;0.85;1" dur="2.6s" repeatCount="indefinite"/></circle>
+<text x="458" y="186" fill="#0be4e4" font-size="11.5" text-anchor="middle">lockdown</text>
+<text x="458" y="222" fill="#6e7078" font-size="9.5" text-anchor="middle">one Winternitz</text>
+<text x="458" y="236" fill="#6e7078" font-size="9.5" text-anchor="middle">signature</text>
+<path d="M510 250 L410 250" stroke="#ff6b4a" stroke-width="1.5" stroke-dasharray="4 4" opacity="0.6"/>
+<line x1="446" y1="242" x2="474" y2="258" stroke="#ff6b4a" stroke-width="1.6"/>
+<line x1="474" y1="242" x2="446" y2="258" stroke="#ff6b4a" stroke-width="1.6"/>
+<text x="458" y="276" fill="#ff6b4a" font-size="9.5" text-anchor="middle">no way back</text>
+<text x="26" y="356" fill="#6e7078" font-size="10.5">Proven on devnet: after lockdown, withdraw_ed25519 is refused with VaultLocked and withdraw_pq still moves funds — docs/measurements.md.</text>
+</g></svg>
