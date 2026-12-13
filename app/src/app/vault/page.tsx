@@ -640,6 +640,28 @@ export default function VaultPage() {
                 one to pay fees, even for the quantum-safe path.
               </p>
             )}
+            <div
+              className="brk"
+              style={{
+                padding: '14px 16px',
+                border: '1px solid rgba(11,228,228,0.35)',
+                fontSize: 13,
+                color: 'var(--ink-2)',
+              }}
+            >
+              <b style={{ color: 'var(--cyan)', fontWeight: 600 }}>
+                Switch your wallet to Devnet first.
+              </b>{' '}
+              The program, the feeds and your vault all live there. A wallet
+              left on mainnet still signs correctly — the app submits to devnet
+              itself rather than letting the wallet send — but the approval will
+              be labelled mainnet and may warn that the transaction will fail.
+              Free devnet SOL:{' '}
+              <a href="https://faucet.solana.com" target="_blank" rel="noreferrer">
+                faucet.solana.com
+              </a>
+              .
+            </div>
           </Panel>
         ) : null}
 
