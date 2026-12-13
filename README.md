@@ -17,6 +17,9 @@ USD-capped hot path.
 <https://app-sigma-two-34.vercel.app> — all three pages work for anyone, at
 any time. Nothing depends on a machine of mine being awake.
 
+First visit? `docs/user-guide.md` walks through all three screens in five
+minutes, and says which ones need a wallet (only one does).
+
 The vault page reads devnet directly. The oracle and scanner pages read the
 publisher's API, which runs as a hosted service with a persistent volume and
 exactly one replica — one replica because two signing loops on one seed would
@@ -43,10 +46,10 @@ unrecoverable mistake here.
 
 Then, in order:
 
-1. **`/oracle`** — pick a feed and press Verify. Both signatures are checked in
-   the browser: the ML-DSA-65 attestation, and the Winternitz signature the
-   program verified on-chain, by WASM built from the same Rust. `seq` advances
-   by one each round; that is a one-time key being retired.
+1. **`/oracle`** — pick a feed; the checks run as it loads. Both signatures
+   are verified in the browser: the ML-DSA-65 attestation, and the Winternitz
+   signature the program verified on-chain, by WASM built from the same Rust.
+   `seq` advances by one each round; that is a one-time key being retired.
 2. **`/`** — paste any wallet. Every token priced through CoinGecko and totalled
    in integers: what a quantum attack on Ed25519 would be worth against that
    address today.

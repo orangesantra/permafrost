@@ -89,8 +89,9 @@ feed is inside the staleness bound, and prints the URLs. Verified from a clean
 clone: `npm ci`, the WASM gate, typecheck, `next build` and `anchor build` all
 pass with nothing but the repo and a `.env`.
 
-- `/oracle` — pick a feed, press **Verify**. Both signatures are checked in your
-  browser, by WASM built from the same Rust the program verifies with.
+- `/oracle` — pick a feed; four checks run in your browser as it loads, both
+  signatures among them, by WASM built from the same Rust the program verifies
+  with.
 - `/` — paste a wallet, see the exposure.
 - `/vault` — create one, keep the 24 words, deposit, spend both ways, lock down.
 
@@ -130,8 +131,8 @@ than one that does not.
 1. **0:00 — the problem.** `/` with a real wallet. "$500k secured by a key
    that's already public." Scroll the long-tail rows; most of them have no
    oracle price anywhere but CoinGecko.
-2. **0:40 — the oracle.** `/oracle`, pick a long-tail feed, press Verify: four
-   checks go green in the browser. Tick **tamper** and flip one byte — ML-DSA,
+2. **0:40 — the oracle.** `/oracle`, pick a long-tail feed: four checks go
+   green in the browser. Tick **tamper** and flip one byte — ML-DSA,
    Winternitz and the chain comparison all go red together. Point at `seq`
    advancing: a one-time key being retired every round.
 3. **1:40 — the vault.** Deposit. Spend with the wallet under the cap, and
