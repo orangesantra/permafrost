@@ -310,11 +310,26 @@ export default function ScannerPage() {
         <IceCore />
         <div style={{ marginTop: -54 }}>
           <Headline
-            lead="Your Solana Address"
-            plain="is now"
-            accent="quantum safe"
+            lead="Your Solana address"
+            plain="is a"
+            accent="public key"
           />
         </div>
+        <p
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            margin: '18px 0 0',
+            width: '100%',
+            maxWidth: 430,
+            textAlign: 'center',
+            fontSize: 14,
+            color: 'var(--muted)',
+          }}
+        >
+          Shor&rsquo;s algorithm turns that into your private key. See what that
+          would be worth today.
+        </p>
 
         <form
           onSubmit={(event) => {
@@ -324,7 +339,7 @@ export default function ScannerPage() {
           style={{
             position: 'relative',
             zIndex: 1,
-            marginTop: 92,
+            marginTop: 56,
             width: 690,
             maxWidth: '100%',
             display: 'flex',
@@ -868,7 +883,7 @@ export default function ScannerPage() {
           >
             {scan ? `Move ${solAmount} SOL ` : 'Move your SOL '}
             <span style={{ color: 'var(--ink)' }}>
-              somewhere a quantum computer can&rsquo;t reach
+              behind a key a quantum computer can&rsquo;t break
             </span>
           </h2>
           <p
