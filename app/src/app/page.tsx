@@ -14,7 +14,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Footer } from '@/components/Footer';
-import { Headline, IceCore, Snowfield } from '@/components/Atmosphere';
+import { IceCore, Snowfield } from '@/components/Atmosphere';
+import { CyclingTagline, type Tagline } from '@/components/CyclingTagline';
 import { Nav } from '@/components/Nav';
 import { api, type ScanAsset } from '@/lib/api';
 import {
@@ -42,6 +43,13 @@ import { connectWallet, injectedWallet, reconnectWallet } from '@/lib/wallet';
  * A public mainnet address holding several of the tokens this oracle prices.
  * Here so the page demonstrates itself without a wallet; nothing is sent to it.
  */
+/** One per product: the threat, the proof, and the protection. */
+const TAGLINES: Tagline[] = [
+  { lead: 'A quantum computer needs', plain: 'nothing but', accent: 'your address' },
+  { lead: 'Prices signed with a key', plain: 'quantum computers', accent: 'can\u2019t forge' },
+  { lead: 'Quantum computers break', plain: 'one of your keys.', accent: 'Not both.' },
+];
+
 const EXAMPLE_ADDRESS = 'EPzqisGz8Q9s1tLrgTXp8QZfdQSGwxLLFS998mr8d4v5';
 
 type Scan = {
@@ -308,12 +316,8 @@ export default function ScannerPage() {
         }}
       >
         <IceCore />
-        <div style={{ marginTop: -54 }}>
-          <Headline
-            lead="Your Solana address"
-            plain="is a"
-            accent="public key"
-          />
+        <div style={{ marginTop: -54, width: '100%' }}>
+          <CyclingTagline items={TAGLINES} />
         </div>
         <p
           style={{
@@ -321,14 +325,14 @@ export default function ScannerPage() {
             zIndex: 1,
             margin: '18px 0 0',
             width: '100%',
-            maxWidth: 430,
+            maxWidth: 470,
             textAlign: 'center',
             fontSize: 14,
             color: 'var(--muted)',
           }}
         >
-          Shor&rsquo;s algorithm turns that into your private key. See what that
-          would be worth today.
+          Scan a wallet, verify a signed price, and move what matters behind a
+          key with nothing to break.
         </p>
 
         <form
