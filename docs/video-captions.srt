@@ -28,11 +28,11 @@ totalled in exact integer arithmetic.
 
 8
 00:00:28,873 --> 00:00:33,412
-The prices come back as decimal strings — this one has twenty-nine significant digits.
+The prices come back as decimal strings, and the on-chain endpoint returns up to forty-five significant digits.
 
 9
 00:00:33,732 --> 00:00:35,218
-A float holds fifteen.
+A double holds fifteen.
 
 10
 00:00:35,538 --> 00:00:38,313
@@ -76,7 +76,7 @@ and the Solana program verifies it on-chain —
 
 20
 00:01:15,321 --> 00:01:22,728
-the whole price update costs 37,816 compute units, under three percent of a transaction's budget.
+the whole price update costs 37,818 compute units, under three percent of a transaction's budget.
 
 21
 00:01:23,048 --> 00:01:26,322

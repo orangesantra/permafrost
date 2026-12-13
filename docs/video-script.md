@@ -19,7 +19,7 @@ curl -s https://p01--permafrost--ms2nzmqvrltd.code.run/health | grep -q '"ok":tr
 
 **Have open, in this tab order:**
 
-1. `https://app-sigma-two-34.vercel.app/` — scanner, wallet already pasted but **not** submitted
+1. `https://app-sigma-two-34.vercel.app/` — scanner, wallet already pasted but **not** submitted (the button is **scan wallet**)
 2. `https://app-sigma-two-34.vercel.app/oracle`
 3. `https://app-sigma-two-34.vercel.app/vault`
 4. Solana Explorer on the program, devnet
@@ -38,11 +38,29 @@ Clear the terminal scrollback before recording if a terminal is in frame.
 
 ---
 
+## The recorded voiceover is one revision behind
+
+`video-assets/narration.wav` was generated before two numbers were corrected,
+and still says *"twenty-nine significant digits"* and *"37,816"*. The text
+files here are right; the audio is not, and the toolchain that produced it is
+no longer on this machine.
+
+Reading it yourself is the simplest fix, and `video-assets/captions.srt` is
+timed to that old audio, so it will need re-timing to your own read either way.
+
+---
+
 ## The script
 
 ### Beat 1 — the problem (0:00–0:22)
 
-> *Screen: scanner, wallet pasted, hit submit as you start talking.*
+> *Screen: scanner, wallet pasted in the box but **not** submitted.*
+>
+> The hero now cycles three taglines on an ~11-second loop, typing and
+> backspacing. Let one finish before you speak, or you open the video talking
+> over a backspace. The one to open on is **"Quantum computers break one of
+> your keys. Not both."** — it is the whole project in six words. Press
+> **scan wallet** as you reach "Shor's algorithm breaks Ed25519".
 
 This is a Solana wallet. Every address on Solana **is** an Ed25519 public key —
 not a hash of one, the key itself. So the moment a wallet transacts, its public
@@ -51,11 +69,16 @@ exactly what that would cost you.
 
 ### Beat 2 — the scanner (0:22–0:50)
 
-> *Screen: scroll the holdings, let the total settle.*
+> *Screen: the exposure total counts up as the scan lands — do not scroll
+> until it stops.*
+>
+> Then the three stat cards and the value-split bar. Pause on **long tail**:
+> it counts the holdings only CoinGecko's on-chain endpoint can price, which
+> is the entire argument for this project existing.
 
 Every SPL and Token-2022 holding, priced through CoinGecko, totalled in exact
-integer arithmetic. The prices come back as decimal strings — this one has
-twenty-nine significant digits. A float holds fifteen. We never parse a signed
+integer arithmetic. The prices come back as decimal strings, and CoinGecko's on-chain endpoint
+returns up to forty-five significant digits. A double holds fifteen. We never parse a signed
 price into an `f64`, because the digits a double drops would be *inside* the
 signature. And every CoinGecko call here runs server-side, so no API key ever
 reaches the browser.
@@ -72,7 +95,7 @@ skips the feed rather than sign a thin price.
 
 Here is the unusual part. Each price carries a **Winternitz one-time
 signature**, and the Solana program verifies it **on-chain** — the whole price
-update costs 37,816 compute units, under three percent of a transaction's
+update costs 37,818 compute units, under three percent of a transaction's
 budget.
 
 Winternitz keys are one-time, and there is no local counter: the on-chain
@@ -82,7 +105,15 @@ consumers that cannot run the on-chain check.
 
 ### Beat 4 — the vault (1:45–2:30)
 
-> *Screen: /vault. Do a small withdrawal, then trigger the refusal.*
+> *Screen: /vault. The daily-limit bar fills on load.*
+>
+> Do a small withdrawal and let **Remaining today** fall by the oracle's price
+> of what you took. Then ask for more than the cap and hold on the refusal
+> long enough to read the figure the program computed.
+>
+> Save **lock down** for the final line of this beat. The vault card ices over
+> as it completes — that is the best two seconds in the video, and it only
+> happens once per vault, so do not waste it on a rehearsal.
 
 Those prices then do a job. This vault has two keys.
 

@@ -5,8 +5,8 @@ Shor's algorithm breaks Ed25519.
 This tool prices exactly what that would cost you.
 Every SPL and Token-2022 holding, priced through CoinGecko,
 totalled in exact integer arithmetic.
-The prices come back as decimal strings — this one has twenty-nine significant digits.
-A float holds fifteen.
+The prices come back as decimal strings, and the on-chain endpoint returns up to forty-five significant digits.
+A double holds fifteen.
 We never parse a signed price into an f64,
 because the digits a double drops would be inside the signature.
 And every CoinGecko call here runs server-side, so no API key ever reaches the browser.
@@ -17,7 +17,7 @@ and each carries a liquidity floor: below it the publisher skips the feed rather
 Here is the unusual part.
 Each price carries a Winternitz one-time signature,
 and the Solana program verifies it on-chain —
-the whole price update costs 37,816 compute units, under three percent of a transaction's budget.
+the whole price update costs 37,818 compute units, under three percent of a transaction's budget.
 Winternitz keys are one-time, and there is no local counter:
 the on-chain seq is the key position.
 Two publishers cannot drift into signing twice at one position.
